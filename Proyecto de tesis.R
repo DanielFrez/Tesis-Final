@@ -39,7 +39,10 @@ paquete<-c(
   "effectsize",
   "boot",
   "kernelshap",
-  "fpc")
+  "fpc",
+  "emmeans",
+  "lmtest",
+  "sandwich")
 
 for (pkn in paquete) {
   if(!requireNamespace(pkn, quietly = TRUE )){
@@ -1299,7 +1302,7 @@ for (i in 2:length(bitacora_procesada)) {
     
     diccionario_bitacora_completo <- dplyr::bind_rows( diccionario_bitacora_completo, diccionario_bitacora )
     casos_raros_bitacora_completo <- dplyr::bind_rows( casos_raros_bitacora_completo, casos_raros_bitacora )
-    
+
     
     dic2 <- setNames( diccionario_bitacora$Asignatura, diccionario_bitacora$Asignatura_mal)
     
@@ -1420,6 +1423,25 @@ nrow(casos_raros_bitacora_completo)
 revision_aceptados
 revision_rechazados
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Eliminación de los casos rechazados*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Asignaturas que se van a descartar
+asignaturas_descartadas <- casos_raros_bitacora_completo |>
+  dplyr::filter(Descartar == TRUE) |>
+  dplyr::select(ID, Asignatura_mal) |>
+  dplyr::distinct()
+
+# Eliminación de las asignaturas descartadas
+tabla_bitacora <- tabla_bitacora |>
+  dplyr::anti_join(
+    asignaturas_descartadas,
+    by = c(
+      "ID" = "ID",
+      "Asignatura" = "Asignatura_mal"
+    )
+  )
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #' *Revisión manual de los casos raros*
@@ -1436,10 +1458,10 @@ notas |>
   arrange(CÓDIGO)
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revisión manual de los casos raros*
+#' *Eliminación manual de los casos raros*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-casos_academicos_rechazados <- casos_raros_bitacora_completo |>
+casos_academicos_ambiguos  <- casos_raros_bitacora_completo |>
   dplyr::filter(
     Asignatura_mal %in% c(
       "formacion integral",
@@ -1457,11 +1479,9 @@ casos_academicos_rechazados <- casos_raros_bitacora_completo |>
     Distancia
   )
 
-casos_academicos_rechazados
-
 # Revisar los casos en Notas
 
-ids_rechazados <- casos_academicos_rechazados$ID
+ids_rechazados <- casos_academicos_ambiguos$ID
 
 notas |>
   dplyr::filter(CÓDIGO %in% ids_rechazados) |>
@@ -1766,6 +1786,10 @@ resultados_correlacion_final <- resultados_correlacion |>
     )
   )
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Tabla de resultados
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 resultados_correlacion_final |>
   dplyr::select(
     Variable_1,
@@ -1884,18 +1908,7 @@ ggsave(
 )
 
 
-# Entrega
-
-save(
-  matriz_spearman,
-  matriz_pearson,
-  matriz_kendall,
-  resultados_correlacion_final,
-  grafico_correlaciones,
-  file = "Datos_transferibles.RData"
-)
-
-# Selección exploratorio ####
+# Selección de los datos exploratorio ####
 
 tabla_factores <- tabla_factores %>%
   filter(!(
@@ -2052,9 +2065,9 @@ tabla_comparativa <- dplyr::bind_rows(
       Prop_Positiva = mean(Diferencia > 0)
     )
 )
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Histogramas de los datos*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Histogramas de los datos  ----
+
 
 histograma_Dif_Encuesta <- ggplot(
   datos_encuesta,
@@ -2090,6 +2103,8 @@ histograma_Dif_Bitacora <- ggplot(
   ) +
   theme_minimal()
 
+# Bland-Altman ----
+
 resultado_ba_encuesta <- bland_altman_repetido(datos_encuesta)
 
 resultado_ba_encuesta_final <- datos_encuesta |>
@@ -2110,6 +2125,192 @@ resultado_ba_bitacora <- bland_altman_repetido(datos_bitacora)
 resultado_ba_encuesta_final
 resultado_ba_bitacora
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *modelo mixto*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Centrar el promedio de las mediciones
+
+datos_encuesta <- datos_encuesta |>
+  mutate(
+    Promedio_C = Promedio - mean(Promedio)
+  )
+
+datos_bitacora <- datos_bitacora |>
+  mutate(
+    Promedio_C = Promedio - mean(Promedio)
+  )
+
+# Modelo mixto: Encuesta - SCT
+
+modelo_ba_tendencia_encuesta <- lmer(
+  Diferencia ~ Promedio_C + (1 | ID),
+  data = datos_encuesta,
+  REML = TRUE
+)
+
+# Modelo mixto: Bitácora - SCT
+
+modelo_ba_tendencia_bitacora <- lmer(
+  Diferencia ~ Promedio_C + (1 | ID),
+  data = datos_bitacora,
+  REML = TRUE
+)
+
+# Encuesta - SCT
+
+summary(modelo_ba_tendencia_encuesta)
+VarCorr(modelo_ba_tendencia_encuesta)
+isSingular(modelo_ba_tendencia_encuesta)
+
+# Bitácora - SCT
+
+summary(modelo_ba_tendencia_bitacora)
+VarCorr(modelo_ba_tendencia_bitacora)
+isSingular(modelo_ba_tendencia_bitacora)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Construcción de límites condicionales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+crear_limites_ba <- function(modelo, datos, n = 100) {
+  
+  vc <- as.data.frame(VarCorr(modelo))
+  
+  var_id <- vc$vcov[vc$grp == "ID"]
+  var_residual <- vc$vcov[vc$grp == "Residual"]
+  
+  sd_total <- sqrt(var_id + var_residual)
+  
+  beta <- fixef(modelo)
+  
+  promedio_original <- mean(datos$Promedio)
+  
+  predicciones <- data.frame(
+    Promedio = seq(
+      min(datos$Promedio),
+      max(datos$Promedio),
+      length.out = n
+    )
+  )
+  
+  predicciones$Promedio_C <-
+    predicciones$Promedio - promedio_original
+  
+  predicciones$Sesgo <-
+    beta["(Intercept)"] +
+    beta["Promedio_C"] * predicciones$Promedio_C
+  
+  predicciones$Limite_Inferior <-
+    predicciones$Sesgo - 1.96 * sd_total
+  
+  predicciones$Limite_Superior <-
+    predicciones$Sesgo + 1.96 * sd_total
+  
+  predicciones
+}
+
+#limites
+
+limites_encuesta <- crear_limites_ba(
+  modelo_ba_tendencia_encuesta,
+  datos_encuesta
+)
+
+limites_bitacora <- crear_limites_ba(
+  modelo_ba_tendencia_bitacora,
+  datos_bitacora
+)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Nuevos graficos Bland-Altman*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Bland-Altman: Encuesta - SCT
+
+Bland_Altman_Dif_Encuesta <- ggplot(
+  datos_encuesta,
+  aes(x = Promedio, y = Diferencia)
+) +
+  geom_ribbon(
+    data = limites_encuesta,
+    aes(
+      x = Promedio,
+      ymin = Limite_Inferior,
+      ymax = Limite_Superior
+    ),
+    inherit.aes = FALSE,
+    alpha = 0.15
+  ) +
+  geom_point(alpha = 0.5) +
+  geom_line(
+    data = limites_encuesta,
+    aes(x = Promedio, y = Sesgo),
+    color = "blue",
+    linewidth = 1
+  ) +
+  geom_line(
+    data = limites_encuesta,
+    aes(x = Promedio, y = Limite_Inferior),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_line(
+    data = limites_encuesta,
+    aes(x = Promedio, y = Limite_Superior),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_hline(yintercept = 0, linetype = "dotted") +
+  labs(
+    title = "Bland-Altman: Encuesta - SCT",
+    x = "Promedio de las mediciones",
+    y = "Diferencia entre las mediciones"
+  ) +
+  theme_minimal()
+
+# Bland-Altman: Bitácora - SCT
+
+Bland_Altman_Dif_Bitacora <- ggplot(
+  datos_bitacora,
+  aes(x = Promedio, y = Diferencia)
+) +
+  geom_ribbon(
+    data = limites_bitacora,
+    aes(
+      x = Promedio,
+      ymin = Limite_Inferior,
+      ymax = Limite_Superior
+    ),
+    inherit.aes = FALSE,
+    alpha = 0.15
+  ) +
+  geom_point(alpha = 0.5) +
+  geom_line(
+    data = limites_bitacora,
+    aes(x = Promedio, y = Sesgo),
+    color = "blue",
+    linewidth = 1
+  ) +
+  geom_line(
+    data = limites_bitacora,
+    aes(x = Promedio, y = Limite_Inferior),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_line(
+    data = limites_bitacora,
+    aes(x = Promedio, y = Limite_Superior),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_hline(yintercept = 0, linetype = "dotted") +
+  labs(
+    title = "Bland-Altman: Bitácora - SCT",
+    x = "Promedio de las mediciones",
+    y = "Diferencia entre las mediciones"
+  ) +
+  theme_minimal()
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #' *Tabla Bland-Altman*
@@ -2227,7 +2428,7 @@ save(
   Bland_Altman_Dif_Bitacora,
   file = "Datos_Bland_altman.RData"
 )
-# Sesgo Semanas 18, 20, 22 ----
+# Sesgo Semanas 17, 18, 20, 22 ----
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #' *Prueba de sensibilidad de semanas 18, 20, 22*
@@ -2238,16 +2439,19 @@ tabla_sensibilidad <- tabla_descriptiva |>
   dplyr::mutate(
     
     # SCT
+    SCT_17 = Carga_academica_efectiva * 18 / 17,
     SCT_18 = Carga_academica_efectiva,
     SCT_20 = Carga_academica_efectiva * 18 / 20,
     SCT_22 = Carga_academica_efectiva * 18 / 22,
     
     # Encuesta
+    Encuesta_17 = Carga_Declarada_Encuesta * 18 / 17,
     Encuesta_18 = Carga_Declarada_Encuesta,
     Encuesta_20 = Carga_Declarada_Encuesta * 18 / 20,
     Encuesta_22 = Carga_Declarada_Encuesta * 18 / 22,
     
     # Bitácora
+    Bitacora_17 = Carga_Declarada_Bitacora,
     Bitacora_18 = Carga_Declarada_Bitacora,
     Bitacora_20 = Carga_Declarada_Bitacora,
     Bitacora_22 = Carga_Declarada_Bitacora
@@ -2257,11 +2461,13 @@ tabla_sensibilidad <- tabla_sensibilidad |>
   dplyr::mutate(
     
     # Encuesta - SCT
+    Dif_Encuesta_17 = Encuesta_17 - SCT_17,
     Dif_Encuesta_18 = Encuesta_18 - SCT_18,
     Dif_Encuesta_20 = Encuesta_20 - SCT_20,
     Dif_Encuesta_22 = Encuesta_22 - SCT_22,
     
     # Bitácora - SCT
+    Dif_Bitacora_17 = Bitacora_17 - SCT_17,
     Dif_Bitacora_18 = Bitacora_18 - SCT_18,
     Dif_Bitacora_20 = Bitacora_20 - SCT_20,
     Dif_Bitacora_22 = Bitacora_22 - SCT_22
@@ -2270,6 +2476,23 @@ tabla_sensibilidad <- tabla_sensibilidad |>
 resumen_sensibilidad <- dplyr::bind_rows(
   
   # ENCUESTA
+  tabla_sensibilidad |>
+    tidyr::drop_na(Encuesta_17, SCT_17) |>
+    dplyr::summarise(
+      Comparacion = "Encuesta - SCT",
+      Semanas = 17,
+      N = dplyr::n(),
+      Media_SCT = mean(SCT_17),
+      Media_Declarada = mean(Encuesta_17),
+      Media_Diferencia = mean(Dif_Encuesta_17),
+      SD_Diferencia = sd(Dif_Encuesta_17),
+      Mediana_Diferencia = median(Dif_Encuesta_17),
+      Q1_Diferencia = quantile(Dif_Encuesta_17, 0.25),
+      Q3_Diferencia = quantile(Dif_Encuesta_17, 0.75),
+      Prop_Negativa = mean(Dif_Encuesta_17 < 0),
+      Prop_Positiva = mean(Dif_Encuesta_17 > 0)
+    ),
+  
   tabla_sensibilidad |>
     tidyr::drop_na(Encuesta_18, SCT_18) |>
     dplyr::summarise(
@@ -2322,6 +2545,23 @@ resumen_sensibilidad <- dplyr::bind_rows(
     ),
   
   # BITÁCORA
+  tabla_sensibilidad |>
+    tidyr::drop_na(Bitacora_17, SCT_17) |>
+    dplyr::summarise(
+      Comparacion = "Bitácora - SCT",
+      Semanas = 17,
+      N = dplyr::n(),
+      Media_SCT = mean(SCT_17),
+      Media_Declarada = mean(Bitacora_17),
+      Media_Diferencia = mean(Dif_Bitacora_17),
+      SD_Diferencia = sd(Dif_Bitacora_17),
+      Mediana_Diferencia = median(Dif_Bitacora_17),
+      Q1_Diferencia = quantile(Dif_Bitacora_17, 0.25),
+      Q3_Diferencia = quantile(Dif_Bitacora_17, 0.75),
+      Prop_Negativa = mean(Dif_Bitacora_17 < 0),
+      Prop_Positiva = mean(Dif_Bitacora_17 > 0)
+    ),
+  
   tabla_sensibilidad |>
     tidyr::drop_na(Bitacora_18, SCT_18) |>
     dplyr::summarise(
@@ -2376,23 +2616,335 @@ resumen_sensibilidad <- dplyr::bind_rows(
 
 resumen_sensibilidad
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Intervalos de confianza Bitácora-SCT
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# Entrega Discrepancias respecto de la carga nominal SCT ----
+datos_ic_bitacora <- tabla_sensibilidad |>
+  dplyr::select(
+    ID,
+    Asignatura,
+    dplyr::starts_with("Dif_Bitacora_")
+  ) |>
+  tidyr::pivot_longer(
+    cols = dplyr::starts_with("Dif_Bitacora_"),
+    names_to = "Escenario",
+    values_to = "Discrepancia"
+  ) |>
+  dplyr::mutate(
+    Semanas = factor(
+      gsub("Dif_Bitacora_", "", Escenario),
+      levels = c("17", "18", "20", "22")
+    ),
+    ID = factor(ID),
+    ID_Asignatura = interaction(ID, Asignatura, drop = TRUE)
+  ) |>
+  tidyr::drop_na(Discrepancia)
 
-# datos_encuesta
-# datos_bitacora
-# tabla_comparativa
-# histograma_Dif_Encuesta
-# histograma_Dif_Bitacora
-# modelo_proporcional_encuesta
-# modelo_proporcional_bitacora
-# coef_encuesta
-# coef_bitacora
-# resultado_ba_encuesta
-# resultado_ba_bitacora
-# tabla_bland_altman_final
-# Bland_Altman_Dif_Encuesta
-# Bland_Altman_Dif_Bitacora
+# Modelo Mixto
+modelo_ic_bitacora <- lmer(
+  Discrepancia ~ 0 + Semanas + (1|ID) + (1 | ID_Asignatura),
+  data = datos_ic_bitacora,
+  REML = TRUE
+)
+
+# Medias estimadas e intervalos de cofianza
+ic_bitacora <- emmeans(
+  modelo_ic_bitacora,
+  ~ Semanas
+)
+
+resultados_ic_bitacora <- as.data.frame(
+  confint(ic_bitacora)
+)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Proporción de la bitácora
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+porporciones_bitacora <- datos_ic_bitacora |>
+  dplyr::group_by(Semanas) |>
+  dplyr::summarise(
+    N = dplyr::n(),
+    Observaciones_inferiores = sum(Discrepancia < 0),
+    Proporcion = mean(Discrepancia < 0 ),
+    Porcentaje = Proporcion * 100,
+    .groups = "drop"
+  )
+
+porporciones_bitacora
+
+# Número de iteraciones
+B <- 5000
+
+#Estudiantes disponibles
+ids <- unique(as.character(datos_ic_bitacora$ID))
+
+#separar los registros por estudiante
+datos_por_id <- split(
+  datos_ic_bitacora,
+  as.character(datos_ic_bitacora$ID)
+)
+
+# Boostrap por estudiante
+set.seed(10403)
+
+bootstrap_resultados <- lapply(seq_len(B), function(b){
+  
+  # Seleccionar estudiantes con reemplazo
+  ids_boot <- sample(
+    ids,
+    size = length(ids),
+    replace = TRUE
+  )
+  
+  # Incorporar todas las observaciones de cada estudiante seleccionado
+  muestra_boot <- dplyr::bind_rows(
+    lapply(seq_along(ids_boot), function(j){
+      dplyr::mutate(
+        datos_por_id[[ids_boot[j]]],
+        ID_boot = j
+      )
+    })
+  )
+  
+  muestra_boot |>
+    dplyr::group_by(Semanas) |>
+    dplyr::summarise(
+      Proporcion = mean(Discrepancia < 0),
+      .groups = "drop"
+    ) |>
+    dplyr::mutate(Iteracion = b)
+  
+  
+}) |>
+  dplyr::bind_rows()
+
+
+intervalos_bitacora <- bootstrap_resultados |>
+  dplyr::group_by(Semanas) |>
+  dplyr::summarise(
+    IC_inferior = quantile(Proporcion, 0.025),
+    IC_superior = quantile(Proporcion, 0.975),
+    .groups = "drop"
+  )
+
+# Integrar proporciones originales e intervalos
+tabla_proporciones_bitacora <- porporciones_bitacora |>
+  dplyr::left_join(
+    intervalos_bitacora,
+    by = "Semanas"
+  ) |>
+  dplyr::mutate(
+    Porcentaje = round(Porcentaje, 2),
+    IC_inferior = round(IC_inferior * 100, 2),
+    IC_superior = round(IC_superior * 100, 2)
+  )
+
+tabla_proporciones_bitacora
+
+# comprobación_semanas_bitacora ----
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#Primera Prueba
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+#filtrado de las asignaturas con más de 3 semanas
+tabla_bitacora_3semanas <- tabla_bitacora |>
+  dplyr::filter(Semanas_Registradas >= 3)
+
+#intregación de las horas SCT
+tabla_sensibilidad_3semanas <- tabla_bitacora_3semanas |>
+  dplyr::inner_join(
+    tabla_sensibilidad |>
+      dplyr::select(
+        ID,
+        Asignatura,
+        Carga_academica_efectiva
+      ),
+    by = c("ID", "Asignatura")
+  ) |>
+  dplyr::mutate(
+    SCT_17 = Carga_academica_efectiva * 18 / 17,
+    SCT_18 = Carga_academica_efectiva,
+    SCT_20 = Carga_academica_efectiva * 18 / 20,
+    SCT_22 = Carga_academica_efectiva * 18 / 22,
+    
+    Dif_Bitacora_17 = Carga_Declarada_Bitacora - SCT_17,
+    Dif_Bitacora_18 = Carga_Declarada_Bitacora - SCT_18,
+    Dif_Bitacora_20 = Carga_Declarada_Bitacora - SCT_20,
+    Dif_Bitacora_22 = Carga_Declarada_Bitacora - SCT_22
+  )
+
+#Observaciones de estudiantes
+tabla_sensibilidad_3semanas |>
+  dplyr::summarise(
+    N_observaciones = dplyr::n(),
+    N_estudiantes = dplyr::n_distinct(ID),
+    Semanas_promedio = mean(Semanas_Registradas),
+    .groups = "drop"
+  )
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#Segunda Prueba
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+#Registrar semanas que el estudiantes registro alguna actividad
+semanas_estudiante <- dplyr::bind_rows(
+  lapply(2:length(bitacora), function(i) {
+    
+    fechas <- as.Date(
+      as.character(bitacora[[i]]$fecha),
+      format = "%Y%m%d"
+    )
+    
+    data.frame(
+      ID = names(bitacora)[i],
+      Semana = lubridate::floor_date(fechas, unit = "week"),
+      Categoria = bitacora[[i]]$categorización
+    )
+    
+  })
+) |>
+  dplyr::filter(
+    !is.na(Semana),
+    !is.na(Categoria),
+    trimws(tolower(Categoria)) != "sin registro",
+    trimws(Categoria) != ""
+  ) |>
+  dplyr::distinct(ID, Semana) |>
+  dplyr::count(ID, name = "Semanas_Actividad")
+
+semanas_estudiante
+
+#Denominadior 
+tabla_bitacora_denominador <- tabla_bitacora |>
+  dplyr::left_join(
+    semanas_estudiante,
+    by = "ID"
+  ) |>
+  dplyr::mutate(
+    Carga_Bitacora_Alternativa =
+      Horas_Totales / Semanas_Actividad
+  )
+
+tabla_bitacora_denominador
+
+#Integramos las horas SCT
+tabla_sensibilidad_denominador <- tabla_bitacora_denominador |>
+  dplyr::inner_join(
+    tabla_sensibilidad |>
+      dplyr::select(
+        ID,
+        Asignatura,
+        Carga_academica_efectiva
+      ),
+    by = c("ID", "Asignatura")
+  ) |>
+  dplyr::mutate(
+    SCT_17 = Carga_academica_efectiva * 18 / 17,
+    SCT_18 = Carga_academica_efectiva,
+    SCT_20 = Carga_academica_efectiva * 18 / 20,
+    SCT_22 = Carga_academica_efectiva * 18 / 22,
+    
+    Dif_Bitacora_17 = Carga_Bitacora_Alternativa - SCT_17,
+    Dif_Bitacora_18 = Carga_Bitacora_Alternativa - SCT_18,
+    Dif_Bitacora_20 = Carga_Bitacora_Alternativa - SCT_20,
+    Dif_Bitacora_22 = Carga_Bitacora_Alternativa - SCT_22
+  )
+
+tabla_sensibilidad_denominador
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#Comprarar los resultados
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+resumen_sensibilidad_bitacora <- function(datos, variable) {
+  
+  datos |>
+    dplyr::select(
+      ID,
+      dplyr::all_of(variable)
+    ) |>
+    tidyr::pivot_longer(
+      cols = -ID,
+      names_to = "Escenario",
+      values_to = "Discrepancia"
+    ) |>
+    dplyr::group_by(Escenario) |>
+    dplyr::summarise(
+      N = dplyr::n(),
+      Estudiantes = dplyr::n_distinct(ID),
+      Media = mean(Discrepancia, na.rm = TRUE),
+      SD = sd(Discrepancia, na.rm = TRUE),
+      Proporcion_inferior = mean(Discrepancia < 0, na.rm = TRUE),
+      .groups = "drop"
+    )
+}
+
+resumen_sensibilidad_bitacora
+
+# Análisis con tres o más semanas
+resumen_3semanas <- resumen_sensibilidad_bitacora(
+  tabla_sensibilidad_3semanas,
+  c(
+    "Dif_Bitacora_17",
+    "Dif_Bitacora_18",
+    "Dif_Bitacora_20",
+    "Dif_Bitacora_22"
+  )
+)
+
+resumen_3semanas
+
+# Análisis con denominador por estudiante
+resumen_denominador <- resumen_sensibilidad_bitacora(
+  tabla_sensibilidad_denominador,
+  c(
+    "Dif_Bitacora_17",
+    "Dif_Bitacora_18",
+    "Dif_Bitacora_20",
+    "Dif_Bitacora_22"
+  )
+)
+
+resumen_denominador
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Identificar semanas registradas
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+semanas_por_asignatura <- bitacora_procesada |>
+  dplyr::bind_rows(.id = "ID") |>
+  dplyr::mutate(
+    fecha = as.Date(
+      as.character(fecha),
+      format = "%Y%m%d"
+    ),
+    Semana = lubridate::floor_date(fecha, unit = "week")
+  ) |>
+  tidyr::pivot_longer(
+    cols = dplyr::starts_with("subcategoría"),
+    names_to = "Columna",
+    values_to = "Asignatura"
+  ) |>
+  dplyr::filter(
+    !is.na(Asignatura),
+    Asignatura != ""
+  ) |>
+  dplyr::distinct(ID, Asignatura, Semana) |>
+  dplyr::group_by(ID, Asignatura) |>
+  dplyr::summarise(
+    Semanas_Registradas = dplyr::n(),
+    Primera_Semana = min(Semana),
+    Ultima_Semana = max(Semana),
+    Semanas = paste(
+      sort(unique(Semana)),
+      collapse = ", "
+    ),
+    .groups = "drop"
+  )
+
 
 # Modelo Mixto - Generación de los datos ----
 
@@ -2420,18 +2972,26 @@ tabla_completa_2 <- tabla_completa_2 |>
     )
   )
 
-variables_modelo <- c(
-  "Nota",
-  "Carrera",
-  "Nivel",
+
+# Variables utilizadas en Encuesta - SCT
+
+variables_modelo_encuesta <- c(
   "Carga_Percibida_Encuesta",
-  "Semestre_Abrumador",
-  "Tiempo_Insuficiente",
-  "Estres_percibido",
   "Dificultad_Percibida_Encuesta",
   "Importancia_Percibida_Encuesta",
   "Motivacion_Percibida_Encuesta",
   "Dedicacion_Rendimiento_Encuesta",
+  "Nota"
+)
+
+
+# Variables utilizadas en Bitácora - SCT
+
+variables_modelo_bitacora <- c(
+  variables_modelo_encuesta,
+  "Semestre_Abrumador",
+  "Tiempo_Insuficiente",
+  "Estres_percibido",
   "Factor_Salud",
   "Responsabilidad_Cuidado",
   "Responsabilidad_Financiera",
@@ -2440,8 +3000,9 @@ variables_modelo <- c(
   "Factor_Establecimiento_Escolar"
 )
 
+
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Caso ID*
+# Preparación de los datos
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 datos_modelo_encuesta_ID <- tabla_completa_2 |>
@@ -2449,43 +3010,40 @@ datos_modelo_encuesta_ID <- tabla_completa_2 |>
     ID,
     Dif_Encuesta,
     Asignatura,
-    all_of(variables_modelo)
+    all_of(variables_modelo_encuesta)
   ) |>
-  tidyr::drop_na()
+  tidyr::drop_na() |>
+  droplevels()
 
-nrow(datos_modelo_encuesta_ID)
 
 datos_modelo_bitacora_ID <- tabla_completa_2 |>
   dplyr::select(
     ID,
     Dif_Bitacora,
     Asignatura,
-    all_of(variables_modelo)
+    all_of(variables_modelo_bitacora)
   ) |>
-  tidyr::drop_na()
+  tidyr::drop_na() |>
+  droplevels()
 
+
+# Cantidad de observaciones
+
+nrow(datos_modelo_encuesta_ID)
 nrow(datos_modelo_bitacora_ID)
 
+# Cantidad de estudiantes
+
+dplyr::n_distinct(datos_modelo_encuesta_ID$ID)
+dplyr::n_distinct(datos_modelo_bitacora_ID$ID)
 
 # Modelo Mixto - Diferencia Encuesta ----
 
-
-
-datos_modelo_encuesta <- tabla_completa_2 |>
-  dplyr::select(
-    Dif_Encuesta,
-    Asignatura,
-    all_of(variables_modelo)
-  ) |>
-  tidyr::drop_na()
-
+# Modelo perceptual: diagnóstico con ID
 
 MME_Perceptual_diagnostico_ID <- lmer(
   Dif_Encuesta ~
     Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
     Dificultad_Percibida_Encuesta +
     Importancia_Percibida_Encuesta +
     Motivacion_Percibida_Encuesta +
@@ -2496,88 +3054,32 @@ MME_Perceptual_diagnostico_ID <- lmer(
   REML = FALSE
 )
 
+
+# Modelo perceptual
+
 MME_Perceptual <- lmer(
   Dif_Encuesta ~
     Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
     Dificultad_Percibida_Encuesta +
     Importancia_Percibida_Encuesta +
     Motivacion_Percibida_Encuesta +
     Dedicacion_Rendimiento_Encuesta +
     (1 | Asignatura),
-  data = datos_modelo_encuesta,
+  data = datos_modelo_encuesta_ID,
   REML = FALSE
 )
 
-MME_Academico <- lmer(
-  Dif_Encuesta ~
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta +
-    Nota +
-    Carrera +
-    (1 | Asignatura),
-  data = datos_modelo_encuesta,
-  REML = FALSE
-)
 
-MME_Completo <- lmer(
-  Dif_Encuesta ~
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta +
-    Nota +
-    Carrera +
-    Factor_Salud +
-    Responsabilidad_Cuidado +
-    Responsabilidad_Financiera +
-    Factor_Viaje +
-    Factor_Financiamiento +
-    Factor_Establecimiento_Escolar +
-    (1 | Asignatura),
-  data = datos_modelo_encuesta,
-  REML = FALSE
+# Modelo académico
+
+MME_Academico <- update(
+  MME_Perceptual,
+  . ~ . + Nota
 )
 
 # Modelo Mixto - Diferencia Bitácora ----
 
-datos_modelo_bitacora <- tabla_completa_2 |>
-  dplyr::select(
-    Dif_Bitacora,
-    Asignatura,
-    all_of(variables_modelo)
-  ) |>
-  tidyr::drop_na()
-
-datos_modelo_bitacora_civil_ejecu <- datos_modelo_bitacora_ID |>
-  mutate(
-    Carrera_Agrupada = case_when(
-      Carrera %in% c(
-        "ing cv en inf",
-        "ing cv en biomedica"
-      ) ~ "Civil",
-      
-      Carrera %in% c(
-        "ing de ejec en inf",
-        "ing ejec en minas"
-      ) ~ "Ejecucion",
-      
-      TRUE ~ NA_character_
-    ),
-    Carrera_Agrupada = factor(Carrera_Agrupada)
-  )
+# Modelo perceptual: diagnóstico sin ID
 
 MMB_Perceptual_Sin_ID <- lmer(
   Dif_Bitacora ~
@@ -2590,9 +3092,12 @@ MMB_Perceptual_Sin_ID <- lmer(
     Motivacion_Percibida_Encuesta +
     Dedicacion_Rendimiento_Encuesta +
     (1 | Asignatura),
-  data = datos_modelo_bitacora,
+  data = datos_modelo_bitacora_ID,
   REML = FALSE
 )
+
+
+# Modelo perceptual
 
 MMB_Perceptual <- lmer(
   Dif_Bitacora ~
@@ -2610,193 +3115,45 @@ MMB_Perceptual <- lmer(
   REML = FALSE
 )
 
-MMB_Academico <- lmer(
-  Dif_Bitacora ~
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta +
-    Nota +
-    Carrera +
-    (1 | ID) +
-    (1 | Asignatura),
-  data = datos_modelo_bitacora_ID,
-  REML = FALSE
+
+# Modelo académico
+
+MMB_Academico <- update(
+  MMB_Perceptual,
+  . ~ . + Nota
 )
 
-MMB_Completo <- lmer(
-  Dif_Bitacora ~
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta +
-    Nota +
-    Carrera +
+
+# Modelo completo
+
+MMB_Completo <- update(
+  MMB_Academico,
+  . ~ . +
     Factor_Salud +
     Responsabilidad_Cuidado +
     Responsabilidad_Financiera +
     Factor_Viaje +
     Factor_Financiamiento +
-    Factor_Establecimiento_Escolar +
-    (1 | ID) +
-    (1 | Asignatura),
-  data = datos_modelo_bitacora_ID,
-  REML = FALSE
-)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *sensibilidad ejecu_civil*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-MMB_Perceptual_ejecu_civil <- lmer(
-  Dif_Bitacora ~
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta +
-    (1 | ID) +
-    (1 | Asignatura),
-  data = datos_modelo_bitacora_civil_ejecu,
-  REML = FALSE
-)
-
-MMB_Academico_ejecu_civil <- lmer(
-  Dif_Bitacora ~
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta +
-    Nota +
-    Carrera_Agrupada +
-    (1 | ID) +
-    (1 | Asignatura),
-  data = datos_modelo_bitacora_civil_ejecu,
-  REML = FALSE
-)
-
-MMB_Completo_ejecu_civil <- lmer(
-  Dif_Bitacora ~
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta +
-    Nota +
-    Carrera_Agrupada +
-    Factor_Salud +
-    Responsabilidad_Cuidado +
-    Responsabilidad_Financiera +
-    Factor_Viaje +
-    Factor_Financiamiento +
-    Factor_Establecimiento_Escolar +
-    (1 | ID) +
-    (1 | Asignatura),
-  data = datos_modelo_bitacora_civil_ejecu,
-  REML = FALSE
-)
-
-summary(MMB_Perceptual_ejecu_civil)
-summary(MMB_Academico_ejecu_civil)
-summary(MMB_Completo_ejecu_civil)
-
-anova(
-  MMB_Perceptual_ejecu_civil,
-  MMB_Academico_ejecu_civil,
-  MMB_Completo_ejecu_civil
-)
-
-AIC(
-  MMB_Perceptual_ejecu_civil,
-  MMB_Academico_ejecu_civil,
-  MMB_Completo_ejecu_civil
-)
-
-BIC(
-  MMB_Perceptual_ejecu_civil,
-  MMB_Academico_ejecu_civil,
-  MMB_Completo_ejecu_civil
+    Factor_Establecimiento_Escolar
 )
 
 # Modelo Mixto - Entrega de datos ----
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revisión Modelo Mixto Encuesta*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-summary(MME_Perceptual_diagnostico_ID); summary(MME_Perceptual)
-isSingular(MME_Perceptual_diagnostico_ID, tol = 1e-4); isSingular(MME_Perceptual, tol = 1e-4)
-VarCorr(MME_Perceptual_diagnostico_ID); VarCorr(MME_Perceptual)
-
-confint(
-  MME_Perceptual,
-  parm = "beta_",
-  method = "Wald"
-)
-
-summary(MME_Academico)
-isSingular(MME_Academico, tol = 1e-4)
-fixef(MME_Academico, add.dropped = TRUE)
-attr(getME(MME_Academico, "X"), "col.dropped")
-VarCorr(MME_Academico)
-
-summary(MME_Completo)
-isSingular(MME_Completo, tol = 1e-4)
-fixef(MME_Completo, add.dropped = TRUE)
-attr(getME(MME_Completo, "X"), "col.dropped")
-VarCorr(MME_Completo)
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Comparación de modelos Encuesta - SCT
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 comparacion_MME <- anova(
   MME_Perceptual,
-  MME_Academico,
-  MME_Completo
+  MME_Academico
 )
 
 comparacion_MME
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revisión Modelo Mixto Bitácora*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-summary(MMB_Perceptual_Sin_ID); summary(MMB_Perceptual)
-isSingular(MMB_Perceptual_Sin_ID, tol = 1e-4); isSingular(MMB_Perceptual, tol = 1e-4)
-VarCorr(MMB_Perceptual_Sin_ID); VarCorr(MMB_Perceptual)
-
-confint(
-  MMB_Perceptual,
-  parm = "beta_",
-  method = "Wald"
-)
-
-summary(MMB_Academico)
-isSingular(MMB_Academico, tol = 1e-4)
-fixef(MMB_Academico, add.dropped = TRUE)
-attr(getME(MMB_Academico, "X"), "col.dropped")
-VarCorr(MMB_Academico)
-
-summary(MMB_Completo)
-isSingular(MMB_Completo, tol = 1e-4)
-fixef(MMB_Completo, add.dropped = TRUE)
-attr(getME(MMB_Completo, "X"), "col.dropped")
-VarCorr(MMB_Completo)
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Comparación de modelos Bitácora - SCT
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 comparacion_MMB <- anova(
   MMB_Perceptual,
@@ -2806,29 +3163,563 @@ comparacion_MMB <- anova(
 
 comparacion_MMB
 
-# Datos Extras
-#  Se eliminaron las columnas "Nivel8" y "Factor_Responsabilidadsi_financiaro_cuidado"
-#  Porque lmer puede estimar coeficiente de independencia.
 
-summary(MME_Academico)
-isSingular(MME_Academico, tol = 1e-4)
-VarCorr(MME_Academico)
-fixef(MME_Completo, add.dropped = TRUE)
-fixef(MME_Academico, add.dropped = TRUE)
-attr(getME(MME_Completo, "X"), "col.dropped")
-attr(getME(MME_Academico, "X"), "col.dropped")
-nobs(MME_Perceptual)
-nobs(MME_Academico)
-nobs(MME_Completo)
-isSingular(MME_Perceptual)
-isSingular(MME_Academico)
-isSingular(MME_Completo)
-comparacion_MME <- anova(
-  MME_Perceptual,
-  MME_Academico,
-  MME_Completo
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Revisión conjunta de los modelos
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+modelos_mixtos <- list(
+  MME_Diagnostico_ID = MME_Perceptual_diagnostico_ID,
+  MME_Perceptual = MME_Perceptual,
+  MME_Academico = MME_Academico,
+  MMB_Diagnostico_Sin_ID = MMB_Perceptual_Sin_ID,
+  MMB_Perceptual = MMB_Perceptual,
+  MMB_Academico = MMB_Academico,
+  MMB_Completo = MMB_Completo
 )
-comparacion_MME
+
+
+revision_modelos <- do.call(
+  rbind,
+  lapply(names(modelos_mixtos), function(nombre) {
+    
+    modelo <- modelos_mixtos[[nombre]]
+    
+    data.frame(
+      Modelo = nombre,
+      N = nobs(modelo),
+      AIC = AIC(modelo),
+      BIC = BIC(modelo),
+      LogLik = as.numeric(logLik(modelo)),
+      Singular = isSingular(modelo),
+      Columnas_Eliminadas = length(
+        attr(getME(modelo, "X"), "col.dropped")
+      ),
+      Convergencia = is.null(
+        modelo@optinfo$conv$lme4$messages
+      )
+    )
+  })
+)
+
+revision_compensacion_encuesta <- datos_modelo_encuesta_ID |>
+  dplyr::group_by(ID) |>
+  dplyr::summarise(
+    N_Asignaturas = dplyr::n(),
+    Suma_Discrepancias = sum(Dif_Encuesta),
+    Media_Discrepancias = mean(Dif_Encuesta),
+    .groups = "drop"
+  )
+
+summary(
+  revision_compensacion_encuesta$Suma_Discrepancias
+)
+
+sum(
+  abs(revision_compensacion_encuesta$Suma_Discrepancias) > 1e-8
+)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Modelos mixtos seleccionados
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+MME_Final <- MME_Perceptual
+MMB_Final <- MMB_Perceptual
+
+
+# Resultados de los modelos seleccionados
+
+summary(MME_Final)
+summary(MMB_Final)
+
+
+# Intervalos de confianza de los efectos fijos
+
+confint(
+  MME_Final,
+  parm = "beta_",
+  method = "Wald"
+)
+
+confint(
+  MMB_Final,
+  parm = "beta_",
+  method = "Wald"
+)
+
+
+# Cantidad de estudiantes y asignaturas
+
+dplyr::n_distinct(datos_modelo_encuesta_ID$ID)
+dplyr::n_distinct(datos_modelo_encuesta_ID$Asignatura)
+
+dplyr::n_distinct(datos_modelo_bitacora_ID$ID)
+dplyr::n_distinct(datos_modelo_bitacora_ID$Asignatura)
+
+# ajuste de Holm
+
+tabla_coeficientes_mixtos <- function(modelo) {
+  
+  coeficientes <- as.data.frame(
+    coef(summary(modelo))
+  )
+  
+  coeficientes$Variable <- rownames(coeficientes)
+  
+  coeficientes <- coeficientes |>
+    dplyr::filter(Variable != "(Intercept)")
+  
+  coeficientes$p_Holm <- p.adjust(
+    coeficientes[["Pr(>|t|)"]],
+    method = "holm"
+  )
+  
+  coeficientes
+}
+
+
+coeficientes_MME <- tabla_coeficientes_mixtos(MME_Final)
+coeficientes_MMB <- tabla_coeficientes_mixtos(MMB_Final)
+
+coeficientes_MME
+coeficientes_MMB
+
+# Componentes de varianza
+
+lapply(modelos_mixtos, VarCorr)
+
+# Boostrap ----
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Bootstrap por estudiante - Encuesta SCT
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+set.seed(10403)
+
+ids_encuesta <- unique(
+  datos_modelo_encuesta_ID$ID
+)
+
+n_ids <- length(ids_encuesta)
+
+n_boot <- 2000
+
+nombres_coef <- names(
+  fixef(MME_Final)
+)
+
+bootstrap_MME <- replicate(n_boot, {
+  
+  ids_muestra <- sample(
+    ids_encuesta,
+    size = n_ids,
+    replace = TRUE
+  )
+  
+  datos_boot <- dplyr::bind_rows(
+    lapply(seq_along(ids_muestra), function(i) {
+      
+      datos_modelo_encuesta_ID |>
+        dplyr::filter(ID == ids_muestra[i]) |>
+        dplyr::mutate(ID_boot = i)
+      
+    })
+  )
+  
+  modelo_boot <- tryCatch(
+    suppressMessages(
+      update(
+        MME_Final,
+        data = datos_boot
+      )
+    ),
+    error = function(e) NULL
+  )
+  
+  resultado <- setNames(
+    rep(NA_real_, length(nombres_coef)),
+    nombres_coef
+  )
+  
+  if (!is.null(modelo_boot)) {
+    
+    coef_boot <- fixef(modelo_boot)
+    
+    resultado[names(coef_boot)] <- coef_boot
+  }
+  
+  resultado
+})
+
+# Intervalos de confianza bootstrap
+
+IC_bootstrap_MME <- t(
+  apply(
+    bootstrap_MME,
+    1,
+    quantile,
+    probs = c(0.025, 0.975),
+    na.rm = TRUE
+  )
+)
+
+colnames(IC_bootstrap_MME) <- c(
+  "IC95_Inferior",
+  "IC95_Superior"
+)
+
+IC_bootstrap_MME
+
+# Cantidad de estimaciones válidas
+
+rowSums(is.finite(bootstrap_MME))
+
+# Cantidad de remuestras con todos los
+# coeficientes disponibles
+
+sum(
+  apply(
+    is.finite(bootstrap_MME),
+    2,
+    all
+  )
+)
+
+tabla_bootstrap_MME <- data.frame(
+  Variable = nombres_coef,
+  Beta = fixef(MME_Final),
+  IC95_Wald_Inferior = confint(
+    MME_Final,
+    parm = "beta_",
+    method = "Wald"
+  )[, 1],
+  IC95_Wald_Superior = confint(
+    MME_Final,
+    parm = "beta_",
+    method = "Wald"
+  )[, 2],
+  IC95_Boot_Inferior = IC_bootstrap_MME[, 1],
+  IC95_Boot_Superior = IC_bootstrap_MME[, 2]
+)
+
+tabla_bootstrap_MME
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Intervalos bootstrap ajustados
+# por comparaciones múltiples
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+coef_boot_predictores <- bootstrap_MME[
+  rownames(bootstrap_MME) != "(Intercept)",
+  ,
+  drop = FALSE
+]
+
+alpha <- 0.05
+
+n_predictores <- nrow(coef_boot_predictores)
+
+alpha_ajustado <- alpha / n_predictores
+
+IC_bootstrap_MME_ajustado <- t(
+  apply(
+    coef_boot_predictores,
+    1,
+    quantile,
+    probs = c(
+      alpha_ajustado / 2,
+      1 - alpha_ajustado / 2
+    ),
+    na.rm = TRUE
+  )
+)
+
+colnames(IC_bootstrap_MME_ajustado) <- c(
+  "IC_Inferior_Ajustado",
+  "IC_Superior_Ajustado"
+)
+
+IC_bootstrap_MME_ajustado
+
+# graficos de modelo mixto y boostrap----
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Gráficos de diagnóstico de modelos mixtos
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+library(ggplot2)
+
+grafico_residuos_mixto <- function(modelo, titulo) {
+  
+  datos <- data.frame(
+    Ajustados = fitted(modelo),
+    Residuos = residuals(
+      modelo,
+      type = "pearson",
+      scaled = TRUE
+    )
+  )
+  
+  ggplot(datos, aes(x = Ajustados, y = Residuos)) +
+    geom_point(alpha = 0.6, size = 2) +
+    geom_hline(
+      yintercept = 0,
+      linetype = "dashed",
+      color = "red"
+    ) +
+    geom_smooth(
+      method = "loess",
+      formula = y ~ x,
+      se = FALSE,
+      color = "blue"
+    ) +
+    labs(
+      title = titulo,
+      x = "Valores ajustados",
+      y = "Residuos estandarizados"
+    ) +
+    theme_bw(base_size = 12)
+}
+
+
+Residuos_MME <- grafico_residuos_mixto(
+  MME_Final,
+  "Residuos frente a valores ajustados: Encuesta-SCT"
+)
+
+Residuos_MMB <- grafico_residuos_mixto(
+  MMB_Final,
+  "Residuos frente a valores ajustados: Bitácora-SCT"
+)
+
+Residuos_MME
+Residuos_MMB
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Gráficos Q-Q de los modelos mixtos
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+grafico_qq_mixto <- function(modelo, titulo) {
+  
+  datos <- data.frame(
+    Residuos = residuals(
+      modelo,
+      type = "pearson",
+      scaled = TRUE
+    )
+  )
+  
+  ggplot(datos, aes(sample = Residuos)) +
+    stat_qq(alpha = 0.6, size = 2) +
+    stat_qq_line(
+      color = "red",
+      linetype = "dashed"
+    ) +
+    labs(
+      title = titulo,
+      x = "Cuantiles teóricos",
+      y = "Cuantiles observados"
+    ) +
+    theme_bw(base_size = 12)
+}
+
+
+QQ_MME <- grafico_qq_mixto(
+  MME_Final,
+  "Gráfico Q-Q: Encuesta-SCT"
+)
+
+QQ_MMB <- grafico_qq_mixto(
+  MMB_Final,
+  "Gráfico Q-Q: Bitácora-SCT"
+)
+
+QQ_MME
+QQ_MMB
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Gráfico de coeficientes - Encuesta SCT
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+etiquetas_variables <- c(
+  Carga_Percibida_Encuesta = "Carga percibida",
+  Dificultad_Percibida_Encuesta = "Dificultad percibida",
+  Importancia_Percibida_Encuesta = "Importancia percibida",
+  Motivacion_Percibida_Encuesta = "Motivación percibida",
+  Dedicacion_Rendimiento_Encuesta = "Dedicación/Rendimiento",
+  Semestre_Abrumador = "Semestre abrumador",
+  Tiempo_Insuficiente = "Tiempo insuficiente",
+  Estres_percibido = "Estrés percibido"
+)
+
+
+datos_grafico_MME <- tabla_bootstrap_MME |>
+  dplyr::filter(Variable != "(Intercept)") |>
+  dplyr::mutate(
+    IC_Ajustado_Inferior =
+      IC_bootstrap_MME_ajustado[Variable, 1],
+    
+    IC_Ajustado_Superior =
+      IC_bootstrap_MME_ajustado[Variable, 2],
+    
+    Variable = unname(etiquetas_variables[Variable]),
+    
+    Variable = factor(
+      Variable,
+      levels = rev(Variable)
+    )
+  )
+
+Coeficientes_MME <- ggplot(
+  datos_grafico_MME,
+  aes(x = Beta, y = Variable)
+) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "black"
+  ) +
+  geom_segment(
+    aes(
+      x = IC_Ajustado_Inferior,
+      xend = IC_Ajustado_Superior,
+      yend = Variable,
+      color = "IC ajustado por Bonferroni"
+    ),
+    linewidth = 1.2
+  ) +
+  geom_segment(
+    aes(
+      x = IC95_Boot_Inferior,
+      xend = IC95_Boot_Superior,
+      yend = Variable,
+      color = "IC bootstrap 95 %"
+    ),
+    linewidth = 2
+  ) +
+  geom_point(
+    size = 3,
+    color = "black"
+  ) +
+  scale_color_manual(
+    values = c(
+      "IC bootstrap 95 %" = "#2166AC",
+      "IC ajustado por Bonferroni" = "#969696"
+    )
+  ) +
+  labs(
+    title = "Coeficientes del modelo perceptual Encuesta-SCT",
+    x = "Coeficiente estimado (horas semanales)",
+    y = NULL,
+    color = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    panel.grid.minor = element_blank()
+  )
+
+Coeficientes_MME
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Gráfico de coeficientes - Bitácora SCT
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+IC_Wald_MMB <- confint(
+  MMB_Final,
+  parm = "beta_",
+  method = "Wald"
+)
+
+
+datos_grafico_MMB <- coeficientes_MMB |>
+  dplyr::mutate(
+    IC_Inferior = IC_Wald_MMB[Variable, 1],
+    
+    IC_Superior = IC_Wald_MMB[Variable, 2],
+    
+    Variable = unname(etiquetas_variables[Variable]),
+    
+    Variable = factor(
+      Variable,
+      levels = rev(Variable)
+    )
+  )
+
+
+Coeficientes_MMB <- ggplot(
+  datos_grafico_MMB,
+  aes(x = Estimate, y = Variable)
+) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "black"
+  ) +
+  geom_segment(
+    aes(
+      x = IC_Inferior,
+      xend = IC_Superior,
+      yend = Variable
+    ),
+    linewidth = 1.2,
+    color = "#2166AC"
+  ) +
+  geom_point(
+    size = 3,
+    color = "black"
+  ) +
+  labs(
+    title = "Coeficientes del modelo perceptual Bitácora-SCT",
+    subtitle = "Intervalos de confianza de Wald del 95 %",
+    x = "Coeficiente estimado (horas semanales)",
+    y = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    panel.grid.minor = element_blank()
+  )
+
+Coeficientes_MMB
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Exportación de gráficos
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Exportación de gráficos en formato PNG
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+graficos_mixtos <- list(
+  Residuos_MME = Residuos_MME,
+  Residuos_MMB = Residuos_MMB,
+  QQ_MME = QQ_MME,
+  QQ_MMB = QQ_MMB,
+  Coeficientes_MME = Coeficientes_MME,
+  Coeficientes_MMB = Coeficientes_MMB
+)
+
+dir.create(
+  "Graficos_Modelos_Mixtos",
+  showWarnings = FALSE
+)
+
+for (nombre in names(graficos_mixtos)) {
+  
+  ggsave(
+    filename = paste0(
+      "Graficos_Modelos_Mixtos/",
+      nombre,
+      ".png"
+    ),
+    plot = graficos_mixtos[[nombre]],
+    width = 9,
+    height = 5,
+    units = "in",
+    dpi = 300,
+    bg = "white"
+  )
+}
 
 # Sesgo ----
 
@@ -3044,6 +3935,148 @@ save(
   resultados_sesgo,
   file = "Sesgo_Encontrado.RData"
 )
+
+# Sensibilidad de las semanas ----
+
+
+datos_denominador_modelo <- tabla_sensibilidad_denominador |>
+  dplyr::select(
+    ID,
+    Asignatura,
+    Dif_Bitacora_17,
+    Dif_Bitacora_18,
+    Dif_Bitacora_20,
+    Dif_Bitacora_22
+  ) |>
+  tidyr::pivot_longer(
+    cols = dplyr::starts_with("Dif_Bitacora_"),
+    names_to = "Semanas",
+    names_prefix = "Dif_Bitacora_",
+    values_to = "Discrepancia"
+  ) |>
+  dplyr::mutate(
+    Semanas = factor(Semanas, levels = c("17", "18", "20", "22")),
+    ID = factor(ID),
+    Asignatura = factor(Asignatura),
+    ID_Asignatura = interaction(ID, Asignatura, drop = TRUE)
+  )
+
+#Ajustamos el modelo
+MMB_Sensibilidad_Denominador <- lmer(
+  Discrepancia ~
+    0 + Semanas +
+    (1 | ID) +
+    (1 | Asignatura) +
+    (1 | ID_Asignatura),
+  data = datos_denominador_modelo,
+  REML = FALSE
+)
+
+emmeans::emmeans(
+  MMB_Sensibilidad_Denominador,
+  ~ Semanas
+)
+
+# Datos de estudiantes con 3 semanas de actividad
+
+datos_3semanas_modelo <- tabla_sensibilidad_3semanas |>
+  dplyr::select(
+    ID,
+    Asignatura,
+    Dif_Bitacora_17,
+    Dif_Bitacora_18,
+    Dif_Bitacora_20,
+    Dif_Bitacora_22
+  ) |>
+  tidyr::pivot_longer(
+    cols = dplyr::starts_with("Dif_Bitacora_"),
+    names_to = "Semanas",
+    names_prefix = "Dif_Bitacora_",
+    values_to = "Discrepancia"
+  ) |>
+  dplyr::mutate(
+    Semanas = factor(Semanas, levels = c("17", "18", "20", "22")),
+    ID = factor(ID),
+    Asignatura = factor(Asignatura),
+    ID_Asignatura = interaction(ID, Asignatura, drop = TRUE)
+  )
+
+MMB_Sensibilidad_3semanas <- lmer(
+  Discrepancia ~
+    0 + Semanas +
+    (1 | ID) +
+    (1 | Asignatura) +
+    (1 | ID_Asignatura),
+  data = datos_3semanas_modelo,
+  REML = FALSE
+)
+
+summary(MMB_Sensibilidad_3semanas)
+
+emmeans::emmeans(
+  MMB_Sensibilidad_3semanas,
+  ~ Semanas
+)
+
+# Sensibilidad de los estudiantes
+
+datos_denominador_modelo <- tabla_sensibilidad_denominador |>
+  dplyr::select(
+    ID,
+    Asignatura,
+    Dif_Bitacora_17,
+    Dif_Bitacora_18,
+    Dif_Bitacora_20,
+    Dif_Bitacora_22
+  ) |>
+  tidyr::pivot_longer(
+    cols = dplyr::starts_with("Dif_Bitacora_"),
+    names_to = "Semanas",
+    names_prefix = "Dif_Bitacora_",
+    values_to = "Discrepancia"
+  ) |>
+  dplyr::mutate(
+    Semanas = factor(Semanas, levels = c("17", "18", "20", "22")),
+    ID = factor(ID),
+    Asignatura = factor(Asignatura),
+    ID_Asignatura = interaction(ID, Asignatura, drop = TRUE)
+  )
+
+MMB_Sensibilidad_Denominador <- lmer(
+  Discrepancia ~
+    0 + Semanas +
+    (1 | ID) +
+    (1 | Asignatura) +
+    (1 | ID_Asignatura),
+  data = datos_denominador_modelo,
+  REML = FALSE
+)
+
+summary(MMB_Sensibilidad_Denominador)
+
+emmeans::emmeans(
+  MMB_Sensibilidad_Denominador,
+  ~ Semanas
+)
+
+# Resultados
+
+resultados_3semanas <- as.data.frame(
+  emmeans::emmeans(MMB_Sensibilidad_3semanas, ~ Semanas)
+) |>
+  dplyr::mutate(Escenario = "Al menos 3 semanas")
+
+resultados_denominador <- as.data.frame(
+  emmeans::emmeans(MMB_Sensibilidad_Denominador, ~ Semanas)
+) |>
+  dplyr::mutate(Escenario = "Denominador por estudiante")
+
+resultados_sensibilidad <- dplyr::bind_rows(
+  resultados_3semanas,
+  resultados_denominador
+)
+
+resultados_sensibilidad
 
 # Validación Cruzada Datos Previos ====
 
@@ -3351,6 +4384,248 @@ calcular_baseline <- function(datos, objetivo, control){
   
   resultados
 }
+recuperar_predicciones <- function(resultado, datos, objetivo) {
+  
+  modelo <- resultado$algoritmo
+  
+  if (is.null(modelo)) {
+    stop("El modelo no se encuentra disponible: ", resultado$metodo)
+  }
+  
+  datos <- na.omit(datos)
+  
+  predicciones <- modelo$pred
+  
+  if (is.null(predicciones)) {
+    stop("No existen predicciones guardadas: ", resultado$metodo)
+  }
+  
+  # Conservar los hiperparámetros seleccionados
+  for (parametro in names(modelo$bestTune)) {
+    
+    predicciones <- predicciones[
+      predicciones[[parametro]] ==
+        modelo$bestTune[[parametro]],
+      ,
+      drop = FALSE
+    ]
+  }
+  
+  # Recuperar las particiones originales
+  indices <- modelo$control$index
+  
+  referencia <- dplyr::bind_rows(
+    lapply(names(indices), function(particion) {
+      
+      indices_train <- indices[[particion]]
+      
+      indices_test <- setdiff(
+        seq_len(nrow(datos)),
+        indices_train
+      )
+      
+      media_train <- mean(
+        datos[[objetivo]][indices_train]
+      )
+      
+      data.frame(
+        Resample = particion,
+        rowIndex = indices_test,
+        Observado = datos[[objetivo]][indices_test],
+        Pred_Referencia = media_train
+      )
+    })
+  )
+  
+  predicciones <- predicciones |>
+    dplyr::select(
+      Resample,
+      rowIndex,
+      obs,
+      pred
+    )
+  
+  # Comprobar que existe una predicción por observación
+  stopifnot(
+    !anyDuplicated(predicciones[c("Resample", "rowIndex")]),
+    !anyDuplicated(referencia[c("Resample", "rowIndex")]),
+    nrow(predicciones) == nrow(referencia)
+  )
+  
+  predicciones <- referencia |>
+    dplyr::left_join(
+      predicciones,
+      by = c("Resample", "rowIndex")
+    )
+  
+  # Verificar correspondencia y cobertura
+  stopifnot(
+    all(is.finite(predicciones$pred)),
+    all(is.finite(predicciones$obs)),
+    all(is.finite(predicciones$Pred_Referencia)),
+    isTRUE(all.equal(
+      predicciones$Observado,
+      predicciones$obs
+    ))
+  )
+  
+  predicciones
+}
+calcular_metricas_corregidas <- function(resultado, datos, objetivo) {
+  
+  predicciones <- recuperar_predicciones(
+    resultado,
+    datos,
+    objetivo
+  )
+  
+  # Métricas globales
+  
+  SSE <- sum(
+    (predicciones$obs - predicciones$pred)^2
+  )
+  
+  SSE_Referencia <- sum(
+    (predicciones$obs -
+       predicciones$Pred_Referencia)^2
+  )
+  
+  RMSE <- sqrt(
+    mean(
+      (predicciones$obs - predicciones$pred)^2
+    )
+  )
+  
+  MAE <- mean(
+    abs(predicciones$obs - predicciones$pred)
+  )
+  
+  RMSE_Referencia <- sqrt(
+    mean(
+      (predicciones$obs -
+         predicciones$Pred_Referencia)^2
+    )
+  )
+  
+  MAE_Referencia <- mean(
+    abs(
+      predicciones$obs -
+        predicciones$Pred_Referencia
+    )
+  )
+  
+  R2 <- ifelse(
+    SSE_Referencia > 0,
+    1 - SSE / SSE_Referencia,
+    NA_real_
+  )
+  
+  Mejora_RMSE <- ifelse(
+    RMSE_Referencia > 0,
+    100 * (1 - RMSE / RMSE_Referencia),
+    NA_real_
+  )
+  
+  # Métricas por partición
+  
+  metricas_fold <- predicciones |>
+    dplyr::group_by(Resample) |>
+    dplyr::summarise(
+      
+      N = dplyr::n(),
+      
+      RMSE = sqrt(
+        mean((obs - pred)^2)
+      ),
+      
+      MAE = mean(
+        abs(obs - pred)
+      ),
+      
+      SSE = sum(
+        (obs - pred)^2
+      ),
+      
+      SSE_Referencia = sum(
+        (obs - Pred_Referencia)^2
+      ),
+      
+      RMSE_Referencia = sqrt(
+        mean((obs - Pred_Referencia)^2)
+      ),
+      
+      .groups = "drop"
+      
+    ) |>
+    dplyr::mutate(
+      
+      R2 = ifelse(
+        SSE_Referencia > 0,
+        1 - SSE / SSE_Referencia,
+        NA_real_
+      )
+      
+    )
+  
+  # Entrega de resultados
+  
+  data.frame(
+    
+    Metodo = resultado$metodo,
+    
+    N = nrow(predicciones),
+    
+    Particiones = nrow(metricas_fold),
+    
+    RMSE = RMSE,
+    
+    RMSE_Media = mean(metricas_fold$RMSE),
+    
+    RMSE_SD = sd(metricas_fold$RMSE),
+    
+    MAE = MAE,
+    
+    MAE_SD = sd(metricas_fold$MAE),
+    
+    R2 = R2,
+    
+    R2_SD = sd(
+      metricas_fold$R2,
+      na.rm = TRUE
+    ),
+    
+    RMSE_Referencia = RMSE_Referencia,
+    
+    RMSE_Referencia_SD = sd(
+      metricas_fold$RMSE_Referencia
+    ),
+    
+    MAE_Referencia = MAE_Referencia,
+    
+    Mejora_RMSE = Mejora_RMSE
+    
+  )
+}
+comparar_modelos_corregidos <- function(resultados, datos, objetivo) {
+  
+  dplyr::bind_rows(
+    
+    lapply(
+      resultados,
+      function(resultado) {
+        
+        calcular_metricas_corregidas(
+          resultado,
+          datos,
+          objetivo
+        )
+        
+      }
+    )
+    
+  ) |>
+    dplyr::arrange(RMSE)
+}
 
 
 #' *-----------MODELAMIENTOS DE LAS CARGAS-----------*
@@ -3404,6 +4679,11 @@ datos_base_encuesta <- datos_modelo_encuesta |>
       Nivel
     )
   ) |>
+  dplyr::select(
+    -Semestre_Abrumador,
+    -Tiempo_Insuficiente,
+    -Estres_percibido
+  ) |>
   dplyr::filter(!is.na(Dif_Encuesta))
 
 datos_base_encuesta <- datos_base_encuesta |>
@@ -3425,6 +4705,7 @@ datos_sensibilidad <- datos_base_encuesta |>
     -Dedicacion_Rendimiento_Encuesta
   )
 
+
 # Generación de control para la encuesta
 control_encuesta <- entrenar_modelo(datos_completo_encuesta)
 
@@ -3445,60 +4726,12 @@ comparacion_Dif_Encuesta <- setNames(
   metodos
 )
 
-baseline_Dif_Encuesta <- calcular_baseline(
-  datos = datos_completo_encuesta,
-  objetivo = "Dif_Encuesta",
-  control = control_encuesta
-)
-
-rmse_baseline_encuesta <- mean(
-  baseline_Dif_Encuesta$RMSE,
-  na.rm = TRUE
-)
-
-comparacion_completa_encuesta <- dplyr::bind_rows(
-  lapply(
-    comparacion_Dif_Encuesta,
-    function(x) x$metricas
+comparacion_corregida_encuesta <-
+  comparar_modelos_corregidos(
+    resultados = comparacion_Dif_Encuesta,
+    datos = datos_completo_encuesta,
+    objetivo = "Dif_Encuesta"
   )
-)
-
-rownames(comparacion_completa_encuesta) <- NULL
-
-comparacion_completa_encuesta <- comparacion_completa_encuesta |>
-  dplyr::mutate(
-    Mejora_RMSE = 100 * (
-      rmse_baseline_encuesta - RMSE
-    ) / rmse_baseline_encuesta
-  ) |>
-  dplyr::arrange(RMSE)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Grafico RMSE*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-grafico_rmse_encuesta <- comparacion_completa_encuesta |>
-  mutate(
-    Metodo = reorder(Metodo, RMSE)
-  ) |>
-  ggplot(aes(x = Metodo, y = RMSE)) +
-  geom_point(size = 3) +
-  geom_errorbar(
-    aes(
-      ymin = RMSE - RMSE_SD,
-      ymax = RMSE + RMSE_SD
-    ),
-    width = 0.2
-  ) +
-  coord_flip() +
-  labs(
-    x = "Modelo",
-    y = "RMSE",
-    title = "RMSE de los modelos predictivos para Encuesta--SCT"
-  ) +
-  theme_minimal(base_size = 12)
-
-grafico_rmse_encuesta
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #' *Revisión encuesta sensibilidad*
@@ -3517,30 +4750,19 @@ comparacion_Dif_Encuesta_sensibilidad <- setNames(
   metodos
 )
 
-comparacion_sensibilidad_encuesta <- dplyr::bind_rows(
-  lapply(
-    comparacion_Dif_Encuesta_sensibilidad,
-    function(x) x$metricas
+comparacion_corregida_sensibilidad_encuesta <-
+  comparar_modelos_corregidos(
+    resultados = comparacion_Dif_Encuesta_sensibilidad,
+    datos = datos_sensibilidad,
+    objetivo = "Dif_Encuesta"
   )
-)
-
-rownames(comparacion_sensibilidad_encuesta) <- NULL
-
-comparacion_sensibilidad_encuesta <- comparacion_sensibilidad_encuesta |>
-  dplyr::mutate(
-    Mejora_RMSE = 100 * (
-      rmse_baseline_encuesta - RMSE
-    ) / rmse_baseline_encuesta
-  ) |>
-  dplyr::arrange(RMSE)
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #' *Entrega comparación encuesta*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-comparacion_completa_encuesta
-comparacion_sensibilidad_encuesta
-
+comparacion_corregida_encuesta
+comparacion_corregida_sensibilidad_encuesta
 
 
 # validación Cruzada verificación Bitácora ----
@@ -3609,33 +4831,12 @@ comparacion_Dif_Bitacora <- setNames(
   metodos
 )
 
-baseline_Dif_Bitacora <- calcular_baseline(
-  datos = datos_completo_bitacora,
-  objetivo = "Dif_Bitacora",
-  control = control_bitacora
-)
-
-rmse_baseline_bitacora <- mean(
-  baseline_Dif_Bitacora$RMSE,
-  na.rm = TRUE
-)
-
-comparacion_completa_bitacora <- dplyr::bind_rows(
-  lapply(
-    comparacion_Dif_Bitacora,
-    function(x) x$metricas
+comparacion_corregida_bitacora <-
+  comparar_modelos_corregidos(
+    resultados = comparacion_Dif_Bitacora,
+    datos = datos_completo_bitacora,
+    objetivo = "Dif_Bitacora"
   )
-)
-
-rownames(comparacion_completa_bitacora) <- NULL
-
-comparacion_completa_bitacora <- comparacion_completa_bitacora |>
-  dplyr::mutate(
-    Mejora_RMSE = 100 * (
-      rmse_baseline_bitacora - RMSE
-    ) / rmse_baseline_bitacora
-  ) |>
-  dplyr::arrange(RMSE)
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #' *Revisión encuesta sensibilidad*
@@ -3654,317 +4855,263 @@ comparacion_Dif_Bitacora_sensibilidad <- setNames(
   metodos
 )
 
-comparacion_sensibilidad_bitacora <- dplyr::bind_rows(
-  lapply(
-    comparacion_Dif_Bitacora_sensibilidad,
-    function(x) x$metricas
+comparacion_corregida_sensibilidad_bitacora <-
+  comparar_modelos_corregidos(
+    resultados = comparacion_Dif_Bitacora_sensibilidad,
+    datos = datos_sensibilidad_bitacora,
+    objetivo = "Dif_Bitacora"
   )
-) |>
-  dplyr::mutate(
-    Mejora_RMSE = 100 * (
-      rmse_baseline_bitacora - RMSE
-    ) / rmse_baseline_bitacora
-  ) |>
-  dplyr::arrange(RMSE)
 
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #' *Entrega comparación bitacora*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-comparacion_sensibilidad_bitacora
-comparacion_completa_bitacora
+comparacion_corregida_bitacora
+comparacion_corregida_sensibilidad_bitacora
 
-# SHAP ----
+# Entrega validación cruzada
 
-diccionario_asignaturas <- c(
-  "Asignatura_ing clinica" = "Asignatura A",
-  "Asignatura_teoria de la computacion" = "Asignatura B",
-  "Asignatura_bioinstrumentacion" = "Asignatura C",
-  "Asignatura_inf en salud" = "Asignatura D",
-  "Asignatura_paradigmas de programacion" = "Asignatura E"
-)
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Entrega de resultados corregidos
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# Teniendo los modelos ahora hay que ver el shap.
+comparacion_corregida_encuesta
 
-#'* Función *
+comparacion_corregida_sensibilidad_encuesta
+
+comparacion_corregida_bitacora
+
+comparacion_corregida_sensibilidad_bitacora
 
 
-explicar_modelo <- function(resultados, fila = 1, top = 10){
-  datos <- na.omit(resultados$datos)
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Verificación de los predictores
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+names(datos_completo_encuesta)
+
+names(datos_sensibilidad)
+
+names(datos_completo_bitacora)
+
+names(datos_sensibilidad_bitacora)
+
+"ID" %in% comparacion_Dif_Encuesta[["pls"]]$algoritmo$coefnames
+
+"ID" %in% comparacion_Dif_Bitacora[["earth"]]$algoritmo$coefnames
+
+length(control_encuesta$index)
+
+length(control_bitacora$index)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Función para gráficos de desempeño predictivo*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+graficar_prediccion <- function(
+    tabla_completa,
+    tabla_sensibilidad,
+    nombre_sensibilidad,
+    rmse_referencia_medio
+) {
   
-  x <- datos[, !(names(resultados$datos) %in% resultados$objetivo)]
-  y <- datos[[resultados$objetivo]]
+  orden_metodos <- tabla_completa |>
+    dplyr::arrange(RMSE_Media) |>
+    dplyr::pull(Metodo)
   
-  explainer <- explain(
-    model = resultados$algoritmo,
-    data = x,
-    y = y,
-    label = resultados$metodo,
-    verbose = FALSE
-  )
-  
-  ### ### ### ###
-  # Importancia #
-  ### ### ### ###
-  
-  mp <- model_parts(
-    explainer,
-    type = "difference"
-  )
-  
-  mp_plot <- mp |>
-    dplyr::filter(
-      !variable %in% c("_baseline_", "_full_model_")
-    ) |>
-    dplyr::group_by(variable) |>
-    dplyr::summarise(
-      dropout_loss = mean(dropout_loss),
-      .groups = "drop"
-    ) |>
-    dplyr::slice_max(
-      order_by = dropout_loss,
-      n = top
-    )
-  
-  grafico_mp <- ggplot(
-    mp_plot,
-    aes(reorder(variable, dropout_loss),dropout_loss)) +
-    geom_col() +
-    coord_flip() +
-    labs( x = "", y = "Importancia (Dropout Loss)" , title = "Grafica de Importancia")
-  
-  ## ## ##
-  # SHAP #
-  ## ## ##
-  
-  # shap <- predict_parts(
-  #   explainer,
-  #   new_observation = x[fila, ],
-  #   type = "shap"
-  # )
-  # 
-  # grafico_shap <- plot(shap)
-  # print(plot(shap))
-  
-  shap <- predict_parts(
-    explainer,
-    new_observation = x,
-    type = "shap"
-  )
-  grafico_shap <- plot(shap)
-  
-  ### ## ## ### 
-  #  Beeswarm #
-  ### ## ## ###
-  
-  # grafico_beeswarm <- shap |>
-  #   filter(!variable %in% c("_baseline_", "_full_model_")) |>
-  #   ggplot(
-  #     aes(
-  #       x = contribution,
-  #       y = reorder(variable, contribution),
-  #     )
-  #   ) +
-  #   geom_jitter(
-  #     height = 0.2,
-  #     alpha = 0.5
-  #   ) +
-  #   labs(
-  #     x = "Valor SHAP",
-  #     y = "",
-  #     title = "SHAP Beeswarm"
-  #   )
-  
-  shap_filtrado <- shap |>
-    filter(
-      !variable %in% c("*baseline*", "*full_model*")
-    )
-  
-  top_shap <- shap_filtrado |>
-    group_by(variable) |>
-    summarise(
-      importancia = mean(abs(contribution), na.rm = TRUE),
-      .groups = "drop"
-    ) |>
-    slice_max(
-      order_by = importancia,
-      n = top
-    )
-  
-  shap_top <- shap_filtrado |>
-    filter(variable %in% top_shap$variable)
-  
-  grafico_beeswarm <- shap_top |>
-    ggplot(
-      aes(
-        x = contribution,
-        y = reorder(variable, contribution)
+  datos_grafico <- dplyr::bind_rows(
+    
+    tabla_completa |>
+      dplyr::mutate(Escenario = "Completo"),
+    
+    tabla_sensibilidad |>
+      dplyr::mutate(Escenario = nombre_sensibilidad)
+    
+  ) |>
+    dplyr::mutate(
+      
+      Metodo = factor(
+        Metodo,
+        levels = rev(orden_metodos)
+      ),
+      
+      Escenario = factor(
+        Escenario,
+        levels = c("Completo", nombre_sensibilidad)
       )
-    ) +
-    geom_jitter(
-      height = 0.2,
-      alpha = 0.5
-    ) +
-    geom_vline(
-      xintercept = 0,
-      linetype = 2
-    ) +
-    labs(
-      x = "Contribución SHAP",
-      y = "",
-      title = paste("SHAP Beeswarm - Top", top, "variables")
-    ) +
-    theme_minimal()
-  
-  
-  ## ## ## ## 
-  # entrega #
-  ## ## ## ##
-  
-  list(
-    importancia = mp,
-    shap = shap,
-    grafico_mp = grafico_mp,
-    grafico_shad = grafico_shap,
-    grafico_beeswarm = grafico_beeswarm
-  )
-}
-
-graficar_shap <- function(resultados, top = 10, diccionario_asignaturas = NULL){
-  
-  datos <- na.omit(resultados$datos)
-  
-  X <- datos |>
-    dplyr::select(
-      -dplyr::all_of(resultados$objetivo)
+      
     )
   
-  pred_fun <- function(object, X){
-    predict(object, newdata = X)
-  }
-  
-  shap <- kernelshap::kernelshap(
-    resultados$algoritmo,
-    X = X,
-    bg_X = X,
-    pred_fun = pred_fun
-  )
-  
-  sv <- shapviz::shapviz(shap)
-  
-  grafico <- shapviz::sv_importance(
-    sv,
-    kind = "beeswarm",
-    max_display = top
+  ggplot(
+    datos_grafico,
+    aes(
+      x = RMSE_Media,
+      y = Metodo,
+      color = Escenario
+    )
   ) +
-    scale_y_discrete(
-      labels = function(x) {
-        dplyr::recode(x, !!!nombres_variables, .default = x)
-      }
+    
+    geom_vline(
+      xintercept = rmse_referencia_medio,
+      linetype = "dashed",
+      color = "black",
+      linewidth = 0.7
     ) +
+    
+    geom_errorbar(
+      aes(
+        xmin = RMSE_Media - RMSE_SD,
+        xmax = RMSE_Media + RMSE_SD
+      ),
+      orientation = "y",
+      width = 0.2,
+      position = position_dodge(width = 0.55),
+      linewidth = 0.6
+    ) +
+    
+    geom_point(
+      position = position_dodge(width = 0.55),
+      size = 2.8
+    ) +
+    
+    scale_color_manual(
+      values = c("#2878B5", "#D97732")
+    ) +
+    
     labs(
-      x = "Valor SHAP"
-    ) +
-    theme_minimal(base_size = 14) +
-    theme(
-      axis.text = element_text(size = 12),
-      axis.title = element_text(size = 14)
-    )
-  
-  if (!is.null(diccionario_asignaturas)) {
-    grafico <- grafico +
-      scale_y_discrete(
-        labels = function(x) {
-          dplyr::recode(
-            x,
-            !!!diccionario_asignaturas,
-            .default = x
-          )
-        }
+      x = "RMSE medio (horas semanales)",
+      y = "Algoritmo",
+      color = NULL,
+      caption = paste(
+        "Barras: ±1 desviación estándar entre particiones.",
+        "Línea discontinua: RMSE medio de referencia.",
+        sep = "\n"
       )
-  }
-  
-  return(grafico)
+    ) +
+    
+    theme_minimal(base_size = 12) +
+    
+    theme(
+      legend.position = "bottom",
+      panel.grid.minor = element_blank(),
+      panel.grid.major.y = element_blank(),
+      axis.text.y = element_text(color = "black"),
+      axis.text.x = element_text(color = "black"),
+      plot.caption = element_text(
+        hjust = 0,
+        size = 9
+      )
+    )
 }
 
-modelo_pls <- comparacion_Dif_Encuesta[["pls"]]$algoritmo
-modelo_pls$bestTune
-modelo_pls$finalModel
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *RMSE medio del modelo de referencia*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-coef_pls <- coef( modelo_pls$finalModel, ncomp = modelo_pls$bestTune$ncomp )
-coef_pls <- data.frame( Variable = dimnames(coef_pls)[[1]], Coeficiente = as.numeric(coef_pls[, 1, 1]) ) |>
-  dplyr::arrange(desc(abs(Coeficiente)))
+calcular_referencia_media <- function(
+    resultado,
+    datos,
+    objetivo
+) {
+  
+  recuperar_predicciones(
+    resultado,
+    datos,
+    objetivo
+  ) |>
+    dplyr::group_by(Resample) |>
+    dplyr::summarise(
+      RMSE_Referencia = sqrt(
+        mean((obs - Pred_Referencia)^2)
+      ),
+      .groups = "drop"
+    ) |>
+    dplyr::summarise(
+      Media = mean(RMSE_Referencia)
+    ) |>
+    dplyr::pull(Media)
+}
 
-coef_pls
 
-
-modelo_earth <- comparacion_Dif_Bitacora[["earth"]]$algoritmo
-modelo_earth$bestTune
-modelo_earth$finalModel
-
-earth::evimp(modelo_earth$finalModel)
-
-SHAP_EARTH <- graficar_shap(
-  comparacion_Dif_Bitacora$earth,
-  top = 10,
-  diccionario_asignaturas = diccionario_asignaturas
+referencia_media_encuesta <- calcular_referencia_media(
+  comparacion_Dif_Encuesta[["pls"]],
+  datos_completo_encuesta,
+  "Dif_Encuesta"
 )
 
-ggsave(
-  filename = "Shap_Beeswarm_Bitacora_Earth.png",
-  SHAP_EARTH,
-  width = 10,
-  height = 6,
-  dpi = 300
+
+referencia_media_bitacora <- calcular_referencia_media(
+  comparacion_Dif_Bitacora[["earth"]],
+  datos_completo_bitacora,
+  "Dif_Bitacora"
 )
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Gráfico de predicción Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-SHAP_EARTH <- SHAP_EARTH +
-  theme_minimal(base_size = 14) +
-  theme(
-    axis.title = element_text(size = 14),
-    axis.text = element_text(size = 12),
-    legend.title = element_text(size = 13),
-    legend.text = element_text(size = 12),
-    plot.title = element_text(size = 14)
-  )
-
-ggsave(
-  "Shap_Beeswarm_Bitacora_Earth",
-  SHAP_EARTH,
-  width = 10,
-  height = 6,
-  dpi = 300,
+grafico_rmse_encuesta <- graficar_prediccion(
+  
+  tabla_completa = comparacion_corregida_encuesta,
+  
+  tabla_sensibilidad =
+    comparacion_corregida_sensibilidad_encuesta,
+  
+  nombre_sensibilidad =
+    "Sin percepciones por asignatura",
+  
+  rmse_referencia_medio =
+    referencia_media_encuesta
   
 )
 
-# SHAP_PLS <- graficar_shap(
-#   comparacion_Dif_Encuesta$pls
-# )
-# 
-# SHAP_GLMNET <- graficar_shap(
-#   comparacion_Dif_Encuesta$glmnet
-# )
-# 
-# SHAP_Ranger <- graficar_shap(
-#   comparacion_Dif_Bitacora$ranger
-# )
-# 
-# SHAP_RF <- graficar_shap(
-#   comparacion_Dif_Bitacora$rf
-# )
+grafico_rmse_encuesta
 
-#' #'* Entrega de datos dif *
-#' 
-#' save(
-#'   SHAP_PLS,
-#'   SHAP_GLMNET,
-#'   SHAP_Ranger,
-#'   SHAP_RF,
-#'   file = "Datos_Shap.RData"
-#' )
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Gráfico de predicción Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+grafico_rmse_bitacora <- graficar_prediccion(
+  
+  tabla_completa = comparacion_corregida_bitacora,
+  
+  tabla_sensibilidad =
+    comparacion_corregida_sensibilidad_bitacora,
+  
+  nombre_sensibilidad =
+    "Sin asignatura",
+  
+  rmse_referencia_medio =
+    referencia_media_bitacora
+  
+)
+
+grafico_rmse_bitacora
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Guardar gráficos de predicción*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+ggsave(
+  filename = "Prediccion_Encuesta.png",
+  plot = grafico_rmse_encuesta,
+  width = 9,
+  height = 7,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+ggsave(
+  filename = "Prediccion_Bitacora.png",
+  plot = grafico_rmse_bitacora,
+  width = 9,
+  height = 7,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
 
 # Cluster ====
 
@@ -4003,6 +5150,30 @@ tabla_cluster <- tabla_completa_2 |>
     N_Encuesta = sum(!is.na(Dif_Encuesta)),
     N_Bitacora = sum(!is.na(Dif_Bitacora)),
     
+    # Características de la carga estimada mediante SCT
+    SCT_Total = sum(
+      Carga_academica_efectiva,
+      na.rm = TRUE
+    ) * 18 / 30,
+    
+    SCT_Media = media_segura(
+      Carga_academica_efectiva
+    ) * 18 / 30,
+    
+    SCT_SD = sd_segura(
+      Carga_academica_efectiva
+    ) * 18 / 30,
+    
+    SCT_Min = min_seguro(
+      Carga_academica_efectiva
+    ) * 18 / 30,
+    
+    SCT_Max = max_seguro(
+      Carga_academica_efectiva
+    ) * 18 / 30,
+    
+    N_SCT = sum(!is.na(Carga_academica_efectiva)),
+    
     .groups = "drop"
   ) |>
   dplyr::mutate(
@@ -4033,28 +5204,61 @@ cobertura_bitacora <- tabla_cluster |>
   )
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Datos finales para clustering*
+#' *Verificación de la información por estudiante*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# Encuesta:
-# la media se elimina porque es ~0 por construcción
-cluster_encuesta <- tabla_cluster |>
-  dplyr::select(
-    ID,
-    Dif_Encuesta_SD
+tabla_cluster |>
+  dplyr::summarise(
+    N_Estudiantes = dplyr::n(),
+    ID_Unicos = dplyr::n_distinct(ID),
+    Encuesta_Valida = sum(is.finite(Dif_Encuesta_SD)),
+    Bitacora_Valida = sum(is.finite(Dif_Bitacora_SD)),
+    SCT_Completos = sum(N_SCT == N_Asignaturas),
+    SCT_Incompletos = sum(N_SCT != N_Asignaturas),
+    Media_Encuesta_No_Nula = sum(
+      abs(Dif_Encuesta_Media) > 1e-8,
+      na.rm = TRUE
+    )
   )
 
-datos_cluster_encuesta <- cluster_encuesta |>
-  dplyr::select(
-    Dif_Encuesta_SD
-  )
+cobertura_encuesta
+cobertura_bitacora
 
-# Bitácora:
-# se conserva media + dispersión
-cluster_bitacora <- tabla_cluster |>
+# Distribución de la cantidad de asignaturas
+tabla_cluster |>
+  dplyr::count(N_Asignaturas)
+
+# Distribución de los créditos SCT cursados
+tabla_cluster |>
+  dplyr::count(SCT_Total)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Datos para el análisis de variabilidad*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Encuesta: análisis continuo de la variabilidad
+
+variabilidad_encuesta <- tabla_cluster |>
   dplyr::filter(
-    Cobertura_Bitacora >= 0.80
-  ) |>
+    Cobertura_Encuesta == 1,
+    N_Encuesta >= 2,
+    is.finite(Dif_Encuesta_SD)
+  )
+
+# Bitácora: dirección y variabilidad
+
+variabilidad_bitacora <- tabla_cluster |>
+  dplyr::filter(
+    Cobertura_Bitacora >= 0.80,
+    N_Bitacora >= 2,
+    is.finite(Dif_Bitacora_Media),
+    is.finite(Dif_Bitacora_SD)
+  )
+
+# Datos para evaluar la estructura de agrupamiento
+# exclusivamente en Bitácora
+
+cluster_bitacora <- variabilidad_bitacora |>
   dplyr::select(
     ID,
     Dif_Bitacora_Media,
@@ -4066,8 +5270,177 @@ datos_cluster_bitacora <- cluster_bitacora |>
     Dif_Bitacora_Media,
     Dif_Bitacora_SD
   ) |>
-  scale()|>
+  scale() |>
   as.data.frame()
+
+# Verificación
+
+nrow(variabilidad_encuesta)
+nrow(variabilidad_bitacora)
+
+summary(datos_cluster_bitacora)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Distribución de la variabilidad de Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+resumen_variabilidad_encuesta <- variabilidad_encuesta |>
+  dplyr::summarise(
+    N = dplyr::n(),
+    
+    Media = mean(Dif_Encuesta_SD),
+    SD = sd(Dif_Encuesta_SD),
+    Mediana = median(Dif_Encuesta_SD),
+    
+    Q1 = quantile(Dif_Encuesta_SD, 0.25),
+    Q3 = quantile(Dif_Encuesta_SD, 0.75),
+    IQR = IQR(Dif_Encuesta_SD),
+    
+    Min = min(Dif_Encuesta_SD),
+    Max = max(Dif_Encuesta_SD)
+  )
+
+resumen_variabilidad_encuesta
+
+
+resumen_variabilidad_asignaturas <-
+  variabilidad_encuesta |>
+  dplyr::group_by(N_Asignaturas) |>
+  dplyr::summarise(
+    N = dplyr::n(),
+    Media = mean(Dif_Encuesta_SD),
+    Mediana = median(Dif_Encuesta_SD),
+    SD = sd(Dif_Encuesta_SD),
+    Min = min(Dif_Encuesta_SD),
+    Max = max(Dif_Encuesta_SD),
+    .groups = "drop"
+  )
+
+resumen_variabilidad_asignaturas
+
+
+resumen_variabilidad_sct <- variabilidad_encuesta |>
+  dplyr::group_by(SCT_Total) |>
+  dplyr::summarise(
+    N = dplyr::n(),
+    Media = mean(Dif_Encuesta_SD),
+    Mediana = median(Dif_Encuesta_SD),
+    SD = sd(Dif_Encuesta_SD),
+    .groups = "drop"
+  )
+
+resumen_variabilidad_sct
+
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Relación de la variabilidad con asignaturas y SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+variables_estructura <- c(
+  "N_Asignaturas",
+  "SCT_Total",
+  "SCT_Media",
+  "SCT_SD"
+)
+
+datos_estructura_encuesta <- variabilidad_encuesta |>
+  dplyr::filter(
+    N_SCT == N_Asignaturas
+  )
+
+correlaciones_estructura <- lapply(
+  variables_estructura,
+  function(variable) {
+    
+    datos <- datos_estructura_encuesta |>
+      dplyr::select(
+        Dif_Encuesta_SD,
+        dplyr::all_of(variable)
+      ) |>
+      tidyr::drop_na()
+    
+    if (
+      nrow(datos) < 3 ||
+      dplyr::n_distinct(datos[[variable]]) < 2
+    ) {
+      return(
+        data.frame(
+          Variable = variable,
+          N = nrow(datos),
+          Spearman = NA_real_,
+          P_value = NA_real_
+        )
+      )
+    }
+    
+    prueba <- cor.test(
+      datos$Dif_Encuesta_SD,
+      datos[[variable]],
+      method = "spearman",
+      exact = FALSE
+    )
+    
+    data.frame(
+      Variable = variable,
+      N = nrow(datos),
+      Spearman = unname(prueba$estimate),
+      P_value = prueba$p.value
+    )
+  }
+) |>
+  dplyr::bind_rows() |>
+  dplyr::mutate(
+    P_ajustado = p.adjust(
+      P_value,
+      method = "BH"
+    )
+  )
+
+correlaciones_estructura
+
+cor_estructura <- datos_estructura_encuesta |>
+  dplyr::select(
+    dplyr::all_of(variables_estructura)
+  ) |>
+  cor(
+    method = "spearman",
+    use = "pairwise.complete.obs"
+  )
+
+cor_estructura
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Modelo de características estructurales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+modelo_estructura_encuesta <- lm(
+  Dif_Encuesta_SD ~
+    N_Asignaturas +
+    SCT_Media +
+    SCT_SD,
+  data = datos_estructura_encuesta
+)
+
+summary(modelo_estructura_encuesta)
+
+confint(modelo_estructura_encuesta)
+
+car::vif(modelo_estructura_encuesta)
+
+
+modelo_estructura_encuesta_log <- lm(
+  log(Dif_Encuesta_SD) ~
+    N_Asignaturas +
+    SCT_Media +
+    SCT_SD,
+  data = datos_estructura_encuesta
+)
+
+summary(modelo_estructura_encuesta_log)
+
+confint(modelo_estructura_encuesta_log)
+
+car::vif(modelo_estructura_encuesta_log)
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #' *Redundancia*
@@ -4118,11 +5491,129 @@ evaluar_k <- function(datos, max_k = 6){
 }
 
 
-k_encuesta <- evaluar_k( datos_cluster_encuesta )
+
 k_bitacora <- evaluar_k( datos_cluster_bitacora )
 
-k_encuesta
 k_bitacora
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Evaluación mediante el estadístico Gap*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+set.seed(10403)
+
+pam_gap <- function(x, k) {
+  
+  if (k == 1) {
+    return(
+      list(
+        cluster = rep(1L, nrow(x))
+      )
+    )
+  }
+  
+  modelo <- cluster::pam(
+    x,
+    k = k
+  )
+  
+  list(
+    cluster = modelo$clustering
+  )
+}
+
+gap_bitacora <- cluster::clusGap(
+  x = as.matrix(datos_cluster_bitacora),
+  FUNcluster = pam_gap,
+  K.max = 6,
+  B = 1000,
+  d.power = 2,
+  spaceH0 = "scaledPCA",
+  verbose = FALSE
+)
+
+gap_bitacora
+
+tabla_gap_bitacora <- data.frame(
+  K = seq_len(nrow(gap_bitacora$Tab)),
+  gap_bitacora$Tab
+)
+
+tabla_gap_bitacora
+
+k_gap_bitacora <- cluster::maxSE(
+  f = gap_bitacora$Tab[, "gap"],
+  SE.f = gap_bitacora$Tab[, "SE.sim"],
+  method = "Tibs2001SEmax",
+  SE.factor = 1
+)
+
+k_gap_bitacora
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Distribución de las discrepancias de Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+variables_resumen_bitacora <- c(
+  "Dif_Bitacora_Media",
+  "Dif_Bitacora_SD",
+  "Dif_Bitacora_Media_Absoluta",
+  "Dif_Bitacora_Max_Absoluta",
+  "Prop_Bitacora_Positiva",
+  "Prop_Bitacora_Negativa"
+)
+
+resumen_variabilidad_bitacora <- variabilidad_bitacora |>
+  dplyr::select(
+    dplyr::all_of(variables_resumen_bitacora)
+  ) |>
+  tidyr::pivot_longer(
+    cols = dplyr::everything(),
+    names_to = "Variable",
+    values_to = "Valor"
+  ) |>
+  dplyr::group_by(Variable) |>
+  dplyr::summarise(
+    N = sum(is.finite(Valor)),
+    Media = mean(Valor, na.rm = TRUE),
+    SD = sd(Valor, na.rm = TRUE),
+    Mediana = median(Valor, na.rm = TRUE),
+    Q1 = quantile(Valor, 0.25, na.rm = TRUE),
+    Q3 = quantile(Valor, 0.75, na.rm = TRUE),
+    IQR = IQR(Valor, na.rm = TRUE),
+    Min = min(Valor, na.rm = TRUE),
+    Max = max(Valor, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+print(
+  resumen_variabilidad_bitacora,
+  width = Inf
+)
+
+# entrega cluster ----
+
+# Cobertura
+cobertura_encuesta
+cobertura_bitacora
+
+# Cantidad de estudiantes
+nrow(variabilidad_encuesta)
+nrow(variabilidad_bitacora)
+
+# Descripción de Encuesta
+resumen_variabilidad_encuesta
+resumen_variabilidad_asignaturas
+resumen_variabilidad_sct
+
+# Relación con características estructurales
+correlaciones_estructura
+cor_estructura
+
+# Evaluación de Bitácora
+k_bitacora
+tabla_gap_bitacora
+k_gap_bitacora
 
 # Cluster - Caractarización de los estudiantes ====
 
@@ -4170,6 +5661,116 @@ caracteristicas_estudiantes <- variables_asignatura |>
   )
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Caracterización continua de las discrepancias*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+datos_variabilidad_encuesta <-
+  variabilidad_encuesta |>
+  dplyr::left_join(
+    caracteristicas_estudiantes,
+    by = "ID"
+  )
+
+datos_variabilidad_bitacora <-
+  variabilidad_bitacora |>
+  dplyr::left_join(
+    caracteristicas_estudiantes,
+    by = "ID"
+  )
+
+dim(datos_variabilidad_encuesta)
+dim(datos_variabilidad_bitacora)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Asociaciones continuas con características estudiantiles*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+correlaciones_variabilidad <- function(datos, objetivo, variables, B = 2000) {
+  
+  set.seed(10403)
+  
+  resultados <- lapply(
+    variables,
+    function(variable) {
+      
+      datos_aux <- datos |>
+        dplyr::select(
+          dplyr::all_of(c(objetivo, variable))
+        ) |>
+        tidyr::drop_na()
+      
+      x <- datos_aux[[objetivo]]
+      y <- datos_aux[[variable]]
+      
+      if (
+        length(x) < 3 ||
+        dplyr::n_distinct(x) < 2 ||
+        dplyr::n_distinct(y) < 2
+      ) {
+        return(
+          data.frame(
+            Variable = variable,
+            N = length(x),
+            Spearman = NA_real_,
+            IC_Inferior = NA_real_,
+            IC_Superior = NA_real_,
+            P_value = NA_real_
+          )
+        )
+      }
+      
+      prueba <- cor.test(
+        x,
+        y,
+        method = "spearman",
+        exact = FALSE
+      )
+      
+      correlaciones_boot <- replicate(
+        B,
+        {
+          indices <- sample.int(
+            length(x),
+            replace = TRUE
+          )
+          
+          suppressWarnings(
+            cor(
+              x[indices],
+              y[indices],
+              method = "spearman"
+            )
+          )
+        }
+      )
+      
+      IC <- quantile(
+        correlaciones_boot,
+        probs = c(0.025, 0.975),
+        na.rm = TRUE
+      )
+      
+      data.frame(
+        Variable = variable,
+        N = length(x),
+        Spearman = unname(prueba$estimate),
+        IC_Inferior = unname(IC[1]),
+        IC_Superior = unname(IC[2]),
+        P_value = prueba$p.value
+      )
+    }
+  )
+  
+  dplyr::bind_rows(resultados) |>
+    dplyr::mutate(
+      P_ajustado = p.adjust(
+        P_value,
+        method = "BH"
+      )
+    )
+}
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #' *Cluster - Pruebas de los datos*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -4187,302 +5788,43 @@ variables_comparar <- c(
   "Semestre_Abrumador"
 )
 
-
-#' *Prueba de Ficher / Datos Categoricos*
-
-variables_categoricas <- c(
-  "Factor_Salud",
-  "Responsabilidad_Cuidado",
-  "Responsabilidad_Financiera",
-  "Factor_Viaje",
-  "Factor_Financiamiento",
-  "Factor_Establecimiento_Escolar",
-  "Carrera",
-  "Nivel"
-)
-
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Funciones de Prueba*
+#' *Asociaciones continuas Encuesta--SCT*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-pruebas_numericas_cluster <- function(datos, variables) {
-  set.seed(10403)
-  n_clusters <- dplyr::n_distinct(datos$Cluster)
-  
-  resultados <- lapply(
-    variables,
-    function(variable) {
-      
-      formula <- as.formula(
-        paste(variable, "~ Cluster")
-      )
-      
-      if (n_clusters == 2) {
-        
-        prueba <- wilcox.test(
-          formula,
-          data = datos,
-          exact = FALSE
-        )
-        
-        data.frame(
-          Variable = variable,
-          Prueba = "Wilcoxon",
-          Estadistico = unname(prueba$statistic),
-          P_value = prueba$p.value
-        )
-        
-      } else {
-        
-        prueba <- kruskal.test(
-          formula,
-          data = datos
-        )
-        
-        data.frame(
-          Variable = variable,
-          Prueba = "Kruskal-Wallis",
-          Estadistico = unname(prueba$statistic),
-          P_value = prueba$p.value
-        )
-      }
-    }
-  )
-  
-  resultados <- dplyr::bind_rows(resultados)
-  
-  resultados$P_ajustado <- p.adjust(
-    resultados$P_value,
-    method = "BH"
-  )
-  
-  return(resultados)
-}
-
-pruebas_categoricas_cluster <- function(datos, variables) {
-  
-  set.seed(10403)
-  
-  resultados <- lapply(
-    variables,
-    function(variable) {
-      
-      tabla <- table(
-        datos[[variable]],
-        datos$Cluster
-      )
-      
-      prueba <- fisher.test(
-        tabla,
-        simulate.p.value = TRUE,
-        B = 100000
-      )
-      
-      data.frame(
-        Variable = variable,
-        Prueba = "Fisher",
-        Estadistico = NA_real_,
-        P_value = prueba$p.value
-      )
-    }
-  )
-  
-  dplyr::bind_rows(resultados)
-}
-
-efectos_cluster <- function(datos, variables) {
-  
-  n_clusters <- dplyr::n_distinct(datos$Cluster)
-  
-  resultados <- lapply(
-    variables,
-    function(variable) {
-      
-      formula <- as.formula(
-        paste(variable, "~ Cluster")
-      )
-      
-      if (n_clusters == 2) {
-        
-        efecto <- effectsize::rank_biserial(
-          formula,
-          data = datos
-        )
-        
-        data.frame(
-          Variable = variable,
-          Metodo = "Rank-biserial",
-          Efecto = efecto$r_rank_biserial,
-          IC_Inferior = efecto$CI_low,
-          IC_Superior = efecto$CI_high
-        )
-        
-      } else {
-        
-        efecto <- effectsize::rank_epsilon_squared(
-          formula,
-          data = datos
-        )
-        
-        data.frame(
-          Variable = variable,
-          Metodo = "Epsilon cuadrado",
-          Efecto = efecto$rank_epsilon_squared,
-          IC_Inferior = efecto$CI_low,
-          IC_Superior = efecto$CI_high
-        )
-      }
-    }
-  )
-  
-  dplyr::bind_rows(resultados)
-}
-
-# Cluster Encuesta - Selección K ====
-
-set.seed(10403)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *K a utilizar*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-# Encuesta
-pam_encuesta <- cluster::pam(
-  datos_cluster_encuesta,
-  k = 2
-)
-
-cluster_encuesta$Cluster <-
-  factor(pam_encuesta$clustering)
-
-# comparación de la distribución
-tabla_dist_encuesta <- table(cluster_encuesta$Cluster)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Grafico de silueta*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-sil_encuesta <- cluster::silhouette(
-  pam_encuesta$clustering,
-  dist(datos_cluster_encuesta)
-)
-
-mean(sil_encuesta[, "sil_width"])
-
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Que significa cada cluster*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-cluster_encuesta |>
-  dplyr::group_by(Cluster) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    Media_SD = mean(Dif_Encuesta_SD),
-    Mediana_SD = median(Dif_Encuesta_SD),
-    Min_SD = min(Dif_Encuesta_SD),
-    Max_SD = max(Dif_Encuesta_SD),
-    .groups = "drop"
+asociaciones_variabilidad_encuesta <-
+  correlaciones_variabilidad(
+    datos = datos_variabilidad_encuesta,
+    objetivo = "Dif_Encuesta_SD",
+    variables = variables_comparar
   )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Visualización de los cluster*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-graf_dis_encuesta <- ggplot(
-  cluster_encuesta,
-  aes( x = Dif_Encuesta_SD, y = 0, color = Cluster ) ) +
-  geom_jitter( height = 0.08, width = 0, size = 3, alpha = 0.8 ) +
-  labs( x = "Desviación estándar de la discrepancia (horas)", y = NULL, color = "Cluster" ) +
-  theme_minimal() +
-  theme( axis.text.y = element_blank(), axis.ticks.y = element_blank(), panel.grid.major.y = element_blank(), panel.grid.minor.y = element_blank() )
-
-graf_dis_encuesta_V2 <- ggplot(
-  cluster_encuesta,
-  aes( x = Dif_Encuesta_SD, y = Cluster, color = Cluster ) ) +
-  geom_jitter( height = 0.12, width = 0, size = 3, alpha = 0.8 ) +
-  geom_vline( xintercept = (4.59 + 5.01) / 2, linetype = "dashed" ) +
-  labs( x = "Desviación estándar de la discrepancia (horas)", y = "Cluster", color = "Cluster" ) +
-  theme_minimal()
-
-# Cluster Encuesta - creación de cluster ====
-
-set.seed(10403)
-
+asociaciones_variabilidad_encuesta
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Caracterización de los cluster*
+#' *Asociaciones continuas Bitácora--SCT*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-datos_cluster_encuesta_caracteristicas <- cluster_encuesta |>
-  dplyr::select(ID, Cluster) |>
-  dplyr::left_join(
-    caracteristicas_estudiantes,
-    by = "ID"
+
+asociaciones_media_bitacora <-
+  correlaciones_variabilidad(
+    datos = datos_variabilidad_bitacora,
+    objetivo = "Dif_Bitacora_Media",
+    variables = variables_comparar
   )
 
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Resumen del cluster sobre n, Media_Dif, Mediana_Dif, y SD_Dif*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-
-resumen_cluster_encuesta <- cluster_encuesta |>
-  dplyr::group_by(Cluster) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    # Media_Dif = mean(Dif_Encuesta_Media),
-    # Mediana_Dif = median(Dif_Encuesta_Media),
-    SD_Dif = mean(Dif_Encuesta_SD),
-    .groups = "drop"
+asociaciones_sd_bitacora <-
+  correlaciones_variabilidad(
+    datos = datos_variabilidad_bitacora,
+    objetivo = "Dif_Bitacora_SD",
+    variables = variables_comparar
   )
 
-# Resumen media de los valores caracteristicas
-resumen_caracteristicas_encuesta <-
-  datos_cluster_encuesta_caracteristicas |>
-  dplyr::group_by(Cluster) |>
-  dplyr::summarise(
-    Nota = 
-      mean(Nota, na.rm = TRUE),
-    Carga_Percibida = 
-      mean(Carga_Percibida, na.rm = TRUE),
-    Dificultad = 
-      mean(Dificultad, na.rm = TRUE),
-    Importancia = 
-      mean(Importancia, na.rm = TRUE),
-    Motivacion = 
-      mean(Motivacion, na.rm = TRUE),
-    Dedicacion_Rendimiento = 
-      mean(Dedicacion_Rendimiento, na.rm = TRUE),
-    Estres_percibido = 
-      mean(Estres_percibido, na.rm = TRUE),
-    Tiempo_Insuficiente =
-      mean(Tiempo_Insuficiente, na.rm = TRUE),
-    Semestre_Abrumador =
-      mean(Semestre_Abrumador, na.rm = TRUE),
-    .groups = "drop"
-  )
+# Ajuste conjunto por comparaciones múltiples
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Pruebas de caracteristica Wilcom y Ficher*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-set.seed(10403)
-
-resultados_encuesta_numericos <- pruebas_numericas_cluster(
-  datos_cluster_encuesta_caracteristicas,
-  variables_comparar
-)
-
-set.seed(10403)
-
-resultados_encuesta_categoricos <- pruebas_categoricas_cluster(
-  datos_cluster_encuesta_caracteristicas,
-  variables_categoricas
-)
-
-resultados_cluster_encuesta <- dplyr::bind_rows(
-  resultados_encuesta_numericos,
-  resultados_encuesta_categoricos
+asociaciones_bitacora <- dplyr::bind_rows(
+  Media = asociaciones_media_bitacora,
+  Variabilidad = asociaciones_sd_bitacora,
+  .id = "Medida"
 ) |>
   dplyr::mutate(
     P_ajustado = p.adjust(
@@ -4491,79 +5833,429 @@ resultados_cluster_encuesta <- dplyr::bind_rows(
     )
   )
 
-resultados_cluster_encuesta
+asociaciones_bitacora
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Distrubución de las carreras de los estudiantes*
+#' *Asociaciones perceptuales ajustadas por estructura SCT*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-tabla_carrera_encuesta <- datos_cluster_encuesta_caracteristicas |>
-  dplyr::count(
-    Carrera,
-    Cluster,
-    name = "N"
-  ) |>
-  dplyr::group_by(Carrera) |>
+modelo_variabilidad_carga <- lm(
+  Dif_Encuesta_SD ~
+    N_Asignaturas +
+    SCT_Media +
+    SCT_SD +
+    Carga_Percibida,
+  data = datos_variabilidad_encuesta |>
+    dplyr::filter(N_SCT == N_Asignaturas)
+)
+
+modelo_variabilidad_dificultad <- lm(
+  Dif_Encuesta_SD ~
+    N_Asignaturas +
+    SCT_Media +
+    SCT_SD +
+    Dificultad,
+  data = datos_variabilidad_encuesta |>
+    dplyr::filter(N_SCT == N_Asignaturas)
+)
+
+summary(modelo_variabilidad_carga)
+confint(modelo_variabilidad_carga)
+
+summary(modelo_variabilidad_dificultad)
+confint(modelo_variabilidad_dificultad)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Resumen de asociaciones perceptuales ajustadas*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+asociaciones_perceptuales_ajustadas <- data.frame(
+  Variable = c(
+    "Carga_Percibida",
+    "Dificultad"
+  ),
+  
+  Beta = c(
+    coef(modelo_variabilidad_carga)[
+      "Carga_Percibida"
+    ],
+    coef(modelo_variabilidad_dificultad)[
+      "Dificultad"
+    ]
+  ),
+  
+  IC_Inferior = c(
+    confint(modelo_variabilidad_carga)[
+      "Carga_Percibida", 1
+    ],
+    confint(modelo_variabilidad_dificultad)[
+      "Dificultad", 1
+    ]
+  ),
+  
+  IC_Superior = c(
+    confint(modelo_variabilidad_carga)[
+      "Carga_Percibida", 2
+    ],
+    confint(modelo_variabilidad_dificultad)[
+      "Dificultad", 2
+    ]
+  ),
+  
+  P_value = c(
+    coef(summary(modelo_variabilidad_carga))[
+      "Carga_Percibida", 4
+    ],
+    coef(summary(modelo_variabilidad_dificultad))[
+      "Dificultad", 4
+    ]
+  ),
+  
+  N = c(
+    nobs(modelo_variabilidad_carga),
+    nobs(modelo_variabilidad_dificultad)
+  )
+) |>
   dplyr::mutate(
-    Total_Carrera = sum(N),
-    Porcentaje = N / Total_Carrera * 100
-  ) |>
-  dplyr::ungroup()
+    P_ajustado = p.adjust(
+      P_value,
+      method = "BH"
+    )
+  )
 
-tabla_carrera_encuesta
+asociaciones_perceptuales_ajustadas
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Revisión Asignatura por Cluster*
+#' *Diagnóstico de los modelos de variabilidad*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-asignatura_cluster_encuesta <- tabla_completa_2 |>
-  dplyr::inner_join(
-    cluster_encuesta |>
-      dplyr::select(ID, Cluster),
-    by = "ID"
-  ) |>
+modelos_variabilidad <- list(
+  Estructural = modelo_estructura_encuesta,
+  Estructural_Log = modelo_estructura_encuesta_log,
+  Carga_Percibida = modelo_variabilidad_carga,
+  Dificultad = modelo_variabilidad_dificultad
+)
+
+diagnosticos_variabilidad <- lapply(
+  names(modelos_variabilidad),
+  function(nombre) {
+    
+    modelo <- modelos_variabilidad[[nombre]]
+    
+    cook <- cooks.distance(modelo)
+    
+    residuos <- rstandard(modelo)
+    
+    prueba_bp <- lmtest::bptest(modelo)
+    
+    data.frame(
+      Modelo = nombre,
+      N = nobs(modelo),
+      
+      Breusch_Pagan_p = prueba_bp$p.value,
+      
+      Cook_Max = max(cook),
+      
+      Cook_Sobre_Umbral = sum(
+        cook > 4 / nobs(modelo)
+      ),
+      
+      Residuos_Mayores_3 = sum(
+        abs(residuos) > 3
+      )
+    )
+  }
+) |>
+  dplyr::bind_rows()
+
+diagnosticos_variabilidad
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Sensibilidad mediante errores estándar robustos HC3*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+resultados_robustos_variabilidad <- lapply(
+  names(modelos_variabilidad),
+  function(nombre) {
+    
+    modelo <- modelos_variabilidad[[nombre]]
+    
+    matriz_robusta <- sandwich::vcovHC(
+      modelo,
+      type = "HC3"
+    )
+    
+    prueba <- lmtest::coeftest(
+      modelo,
+      vcov. = matriz_robusta
+    )
+    
+    critico <- qt(
+      0.975,
+      df = df.residual(modelo)
+    )
+    
+    data.frame(
+      Modelo = nombre,
+      Variable = rownames(prueba),
+      Beta = prueba[, 1],
+      SE_Robusto = prueba[, 2],
+      
+      IC_Inferior =
+        prueba[, 1] - critico * prueba[, 2],
+      
+      IC_Superior =
+        prueba[, 1] + critico * prueba[, 2],
+      
+      P_value = prueba[, 4],
+      
+      row.names = NULL
+    )
+  }
+) |>
+  dplyr::bind_rows()
+
+resultados_robustos_variabilidad
+
+asociaciones_perceptuales_robustas <-
+  resultados_robustos_variabilidad |>
   dplyr::filter(
-    !is.na(Asignatura),
-    !is.na(Dif_Encuesta)
-  ) |>
-  dplyr::group_by(
-    Asignatura,
-    Cluster
-  ) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    Media_Dif = mean(Dif_Encuesta, na.rm = TRUE),
-    SD_Dif = sd(Dif_Encuesta, na.rm = TRUE),
-    .groups = "drop"
-  )
-
-tabla_asignatura_cluster_encuesta <- asignatura_cluster_encuesta |>
-  dplyr::select(
-    Asignatura,
-    Cluster,
-    N,
-    Media_Dif
-  ) |>
-  tidyr::pivot_wider(
-    names_from = Cluster,
-    values_from = c(N, Media_Dif),
-    names_prefix = "C"
+    (Modelo == "Carga_Percibida" &
+       Variable == "Carga_Percibida") |
+      (Modelo == "Dificultad" &
+         Variable == "Dificultad")
   ) |>
   dplyr::mutate(
-    N_C1 = dplyr::coalesce(N_C1, 0L),
-    N_C2 = dplyr::coalesce(N_C2, 0L),
-    N_Total = N_C1 + N_C2,
-    Prop_C1 = N_C1 / N_Total,
-    Prop_C2 = N_C2 / N_Total,
-    Diferencia_Clusters = Media_Dif_C2 - Media_Dif_C1
-  ) |>
-  dplyr::arrange(
-    dplyr::desc(N_Total)
+    P_ajustado = p.adjust(
+      P_value,
+      method = "BH"
+    )
   )
 
-tabla_asignatura_cluster_encuesta
+asociaciones_perceptuales_robustas
 
-#'  *Resumen de las asignaturas dentro de encuesta*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Sensibilidad a observaciones individuales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+sensibilidad_individual <- function(modelo, variables) {
+  
+  # Recuperación de la matriz de diseño
+  # y de la variable dependiente del modelo
+  X <- model.matrix(modelo)
+  y <- model.response(model.frame(modelo))
+  
+  coeficientes <- lapply(
+    seq_len(nrow(X)),
+    function(i) {
+      
+      modelo_aux <- lm.fit(
+        x = X[-i, , drop = FALSE],
+        y = y[-i]
+      )
+      
+      modelo_aux$coefficients[variables]
+    }
+  )
+  
+  coeficientes <- do.call(
+    rbind,
+    coeficientes
+  )
+  
+  dplyr::bind_rows(
+    lapply(
+      variables,
+      function(variable) {
+        
+        beta_original <- coef(modelo)[variable]
+        
+        valores <- coeficientes[, variable]
+        valores <- valores[is.finite(valores)]
+        
+        data.frame(
+          Variable = variable,
+          
+          Beta_Original = unname(beta_original),
+          
+          Beta_Min = min(valores),
+          
+          Beta_Max = max(valores),
+          
+          Cambio_Max = max(
+            abs(valores - beta_original)
+          ),
+          
+          Cambios_Signo = sum(
+            sign(valores) != sign(beta_original)
+          ),
+          
+          Ajustes_Validos = length(valores),
+          
+          row.names = NULL
+        )
+      }
+    )
+  )
+}
+
+sensibilidad_modelos_variabilidad <-
+  dplyr::bind_rows(
+    
+    Estructural = sensibilidad_individual(
+      modelo_estructura_encuesta,
+      c(
+        "N_Asignaturas",
+        "SCT_Media",
+        "SCT_SD"
+      )
+    ),
+    
+    Estructural_Log = sensibilidad_individual(
+      modelo_estructura_encuesta_log,
+      c(
+        "N_Asignaturas",
+        "SCT_Media",
+        "SCT_SD"
+      )
+    ),
+    
+    Carga_Percibida = sensibilidad_individual(
+      modelo_variabilidad_carga,
+      "Carga_Percibida"
+    ),
+    
+    Dificultad = sensibilidad_individual(
+      modelo_variabilidad_dificultad,
+      "Dificultad"
+    ),
+    
+    .id = "Modelo"
+  )
+
+sensibilidad_modelos_variabilidad
+
+# Generacion de figuras----
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Distribución de la variabilidad Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+graf_dis_encuesta <- ggplot(
+  variabilidad_encuesta,
+  aes(
+    x = Dif_Encuesta_SD,
+    y = 0
+  )
+) +
+  geom_boxplot(
+    orientation = "y",
+    width = 0.15,
+    outlier.shape = NA,
+    fill = "grey90",
+    color = "grey40"
+  ) +
+  geom_jitter(
+    position = position_jitter(
+      width = 0,
+      height = 0.05,
+      seed = 10403
+    ),
+    size = 2.5,
+    alpha = 0.75,
+    color = "steelblue"
+  ) +
+  labs(
+    x = paste(
+      "Desviación estándar de las discrepancias",
+      "(horas/semana)"
+    ),
+    y = NULL
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.y = element_blank(),
+    axis.ticks.y = element_blank(),
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor.y = element_blank()
+  )
+
+graf_dis_encuesta
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Dirección y variabilidad de Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+graf_dis_bitacora <- ggplot(
+  variabilidad_bitacora,
+  aes(
+    x = Dif_Bitacora_Media,
+    y = Dif_Bitacora_SD
+  )
+) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "grey50"
+  ) +
+  geom_point(
+    size = 3,
+    alpha = 0.8,
+    color = "steelblue"
+  ) +
+  labs(
+    x = "Discrepancia media (horas/semana)",
+    y = paste(
+      "Desviación estándar de las discrepancias",
+      "(horas/semana)"
+    )
+  ) +
+  theme_minimal()
+
+graf_dis_bitacora
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Visualización del estadístico Gap*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+graf_gap_bitacora <- ggplot(
+  tabla_gap_bitacora,
+  aes(x = K, y = gap)
+) +
+  geom_errorbar(
+    aes(
+      ymin = gap - SE.sim,
+      ymax = gap + SE.sim
+    ),
+    width = 0.12
+  ) +
+  geom_line(
+    color = "steelblue"
+  ) +
+  geom_point(
+    size = 3,
+    color = "steelblue"
+  ) +
+  geom_point(
+    data = tabla_gap_bitacora |>
+      dplyr::filter(K == k_gap_bitacora),
+    color = "firebrick",
+    size = 3.5
+  ) +
+  scale_x_continuous(
+    breaks = 1:6
+  ) +
+  labs(
+    x = "Número de grupos (K)",
+    y = "Estadístico Gap"
+  ) +
+  theme_minimal()
+
+graf_gap_bitacora
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Discrepancias generales por asignatura*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 resumen_asignatura_encuesta <- tabla_completa_2 |>
   dplyr::filter(
@@ -4572,7 +6264,7 @@ resumen_asignatura_encuesta <- tabla_completa_2 |>
   ) |>
   dplyr::group_by(Asignatura) |>
   dplyr::summarise(
-    N = dplyr::n(),
+    N = dplyr::n_distinct(ID),
     Media = mean(Dif_Encuesta),
     SD = sd(Dif_Encuesta),
     Min = min(Dif_Encuesta),
@@ -4580,570 +6272,6 @@ resumen_asignatura_encuesta <- tabla_completa_2 |>
     .groups = "drop"
   ) |>
   dplyr::arrange(dplyr::desc(N))
-
-print(resumen_asignatura_encuesta, n = Inf)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Revisión sobre la calidad de los cluster en encuesta*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-set.seed(10403)
-
-datos_cb_encuesta <- datos_cluster_encuesta |>
-  dplyr::select(Dif_Encuesta_SD) |>
-  scale()
-
-cb_encuesta <- clusterboot(
-  datos_cb_encuesta,
-  B = 1000,
-  bootmethod = "boot",
-  clustermethod = pamkCBI,
-  k = 2,
-  seed = 10403
-)
-
-cb_encuesta$bootmean
-cb_encuesta$bootbrd
-
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Revisión algo obsoleta*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-efectos_encuesta <- efectos_cluster(
-  datos_cluster_encuesta_caracteristicas,
-  variables_comparar
-)
-
-
-
-
-
-tabla_carrera_encuesta <- table(
-  datos_cluster_encuesta_caracteristicas$Carrera,
-  datos_cluster_encuesta_caracteristicas$Cluster
-)
-
-
-#'  *Distribución de los niveles de los estudiantes*
-tabla_nivel_encuesta <- table(
-  datos_cluster_encuesta_caracteristicas$Nivel,
-  datos_cluster_encuesta_caracteristicas$Cluster
-)
-
-
-#'  *Distribución dentro de cada carrera y nivel*
-dist_carrera_encuesta <- prop.table(
-  tabla_carrera_encuesta,
-  margin = 1
-)
-dist_nivel_encuesta <- prop.table(
-  tabla_nivel_encuesta,
-  margin = 1
-)
-
-
-#'  *Distribución relación carrera-nivel de Encuesta*
-car_niv_encuesta <- table(
-  datos_cluster_encuesta_caracteristicas$Carrera,
-  datos_cluster_encuesta_caracteristicas$Nivel
-)
-
-car_niv_dist_encuesta <- prop.table(
-  table(
-    datos_cluster_encuesta_caracteristicas$Carrera,
-    datos_cluster_encuesta_caracteristicas$Nivel
-  ),
-  margin = 1
-)
-
-
-#' *Evaluación de la relación de las carreras y nivel* 
-
-tabla_carrera_nivel_encuesta <- table(
-  factor(datos_cluster_encuesta_caracteristicas$Carrera),
-  factor(datos_cluster_encuesta_caracteristicas$Nivel)
-)
-
-
-#'  *Evaluación Cramer*
-v_cramer_car_encuesta <- CramerV(tabla_carrera_encuesta)
-v_cramer_niv_encuesta <- CramerV(tabla_nivel_encuesta)
-v_cramer_car_niv_encuesta <- CramerV(tabla_carrera_nivel_encuesta)
-
-#' *Prueba de la influencia de los valores en el cluster*
-
-efectos_encuesta <- efectos_cluster(
-  datos_cluster_encuesta_caracteristicas,
-  variables_comparar
-)
-
-
-#' *Distribución de los valores de los estudiantes a los clusters*
-
-detalle_cluster_encuesta <- tabla_completa_2 |>
-  dplyr::select(
-    ID,
-    Carrera,
-    Nivel,
-    Asignatura,
-    Dif_Encuesta
-  ) |>
-  dplyr::left_join(
-    cluster_encuesta |>
-      dplyr::select(ID, Cluster),
-    by = "ID"
-  ) |>
-  dplyr::filter(
-    !is.na(Dif_Encuesta),
-    !is.na(Cluster)
-  )
-
-#' *La distribución de las asignaturas en los cluster*
-
-asignaturas_cluster_encuesta <- detalle_cluster_encuesta |>
-  dplyr::count(
-    Asignatura,
-    Cluster,
-    name = "N"
-  ) |>
-  tidyr::pivot_wider(
-    names_from = Cluster,
-    values_from = N,
-    values_fill = 0,
-    names_prefix = "Cluster_"
-  )
-
-
-#' *Resumen de las asignaturas dentro de los cluster sobre | Media_Dif, Mediana_Dif, SD_Dif*
-resumen_asignaturas_encuesta <- detalle_cluster_encuesta |>
-  dplyr::group_by(
-    Asignatura,
-    Cluster
-  ) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    Media_Dif = mean(
-      Dif_Encuesta,
-      na.rm = TRUE
-    ),
-    Mediana_Dif = median(
-      Dif_Encuesta,
-      na.rm = TRUE
-    ),
-    SD_Dif = sd(
-      Dif_Encuesta,
-      na.rm = TRUE
-    ),
-    .groups = "drop"
-  ) |>
-  dplyr::arrange(
-    dplyr::desc(abs(Media_Dif))
-  )
-
-
-
-#' *Resumen en general de las asignaturas*
-
-resumen_general_asignaturas_encuesta <- detalle_cluster_encuesta |>
-  dplyr::group_by(Asignatura) |>
-  dplyr::summarise(
-    N = dplyr::n_distinct(ID),
-    
-    Media_Dif = mean(
-      Dif_Encuesta,
-      na.rm = TRUE
-    ),
-    
-    Mediana_Dif = median(
-      Dif_Encuesta,
-      na.rm = TRUE
-    ),
-    
-    SD_Dif = sd(
-      Dif_Encuesta,
-      na.rm = TRUE
-    ),
-    
-    Min = min(
-      Dif_Encuesta,
-      na.rm = TRUE
-    ),
-    
-    Max = max(
-      Dif_Encuesta,
-      na.rm = TRUE
-    ),
-    
-    .groups = "drop"
-  ) |>
-  dplyr::arrange(
-    dplyr::desc(Media_Dif)
-  )
-
-#' *Resumen de las asignaturas dentro de los cluster*
-resumen_asignaturas_encuesta <- detalle_cluster_encuesta |>
-  dplyr::group_by(Asignatura, Cluster) |>
-  dplyr::summarise(
-    N = dplyr::n_distinct(ID),
-    Media_Dif = mean(Dif_Encuesta, na.rm = TRUE),
-    Mediana_Dif = median(Dif_Encuesta, na.rm = TRUE),
-    SD_Dif = sd(Dif_Encuesta, na.rm = TRUE),
-    .groups = "drop"
-  ) |>
-  dplyr::arrange(
-    Asignatura,
-    Cluster
-  )
-
-#' *Proporción de las asignaturas dentro de los cluster*
-proporcion_asignatura_cluster <- detalle_cluster_encuesta |>
-  dplyr::distinct(
-    ID,
-    Asignatura,
-    Cluster
-  ) |>
-  dplyr::count(
-    Asignatura,
-    Cluster,
-    name = "N"
-  ) |>
-  dplyr::group_by(Asignatura) |>
-  dplyr::mutate(
-    Total = sum(N),
-    Proporcion = N / Total
-  ) |>
-  dplyr::ungroup() |>
-  dplyr::arrange(
-    dplyr::desc(Total),
-    Asignatura,
-    Cluster
-  )
-
-
-#' *Cocentraciones dentro de los cluster*
-
-# Resumen de la concentración de los estudinates
-concentracion_estudiante_encuesta <- detalle_cluster_encuesta |>
-  dplyr::group_by(ID, Cluster) |>
-  dplyr::summarise(
-    
-    N_Asignaturas = dplyr::n(),
-    
-    Media_Dif = mean(Dif_Encuesta,na.rm = TRUE),
-    
-    SD_Dif = sd( Dif_Encuesta, na.rm = TRUE),
-    
-    Max_Dif = max( Dif_Encuesta, na.rm = TRUE),
-    
-    Min_Dif = min( Dif_Encuesta, na.rm = TRUE),
-    
-    # Mayor discrepancia absoluta
-    Max_Absoluta = max( abs(Dif_Encuesta), na.rm = TRUE),
-    
-    # Promedio de discrepancia absoluta
-    Media_Absoluta = mean( abs(Dif_Encuesta), na.rm = TRUE),
-    
-    # Proporción de asignaturas sobre SCT
-    Prop_Positivas = mean( Dif_Encuesta > 0, na.rm = TRUE),
-    
-    .groups = "drop"
-  )
-
-# Resumen de la concentración de los cluster
-resumen_concentracion_encuesta <- concentracion_estudiante_encuesta |>
-  dplyr::group_by(Cluster) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    
-    Media_Max_Absoluta =
-      mean(Max_Absoluta, na.rm = TRUE),
-    
-    Mediana_Max_Absoluta =
-      median(Max_Absoluta, na.rm = TRUE),
-    
-    Media_Absoluta =
-      mean(Media_Absoluta, na.rm = TRUE),
-    
-    Media_SD =
-      mean(SD_Dif, na.rm = TRUE),
-    
-    Media_Prop_Positivas =
-      mean(Prop_Positivas, na.rm = TRUE),
-    
-    .groups = "drop"
-  )
-
-
-
-# Cluster Encuesta - Entrega datos ====
-
-# # K de los cluster
-# pam_encuesta
-# # Distancia de los K
-# tabla_dist_encuesta
-# #Silueta de los K
-# graf_dis_encuesta
-# graf_dis_encuesta_V2
-# # Caracterización
-# datos_cluster_encuesta_caracteristicas
-# # Resumen de los cluster
-# resumen_cluster_encuesta
-# resumen_caracteristicas_encuesta
-# # Prueba de Wilcom y Ficher
-# pruebas_encuesta
-# categoricas_encuesta
-# # Distribución de las carreraas y Niveles
-# tabla_carrera_encuesta
-# tabla_nivel_encuesta
-# # Distancia de las carreras y niveles
-# dist_carrera_encuesta
-# dist_nivel_encuesta
-# # Proporción carrera y nivel
-# car_niv_encuesta
-# car_niv_dist_encuesta
-# # Pruebas de Cramer
-# v_cramer_car_encuesta
-# v_cramer_niv_encuesta
-# v_cramer_car_niv_encuesta
-# # Efecto de las caracteristicas oridnales
-# efectos_encuesta
-# # Detalles de los clusters
-# detalle_cluster_encuesta
-# # Distribución de las asignaturas en los clusters
-# asignaturas_cluster_encuesta
-# # Resumenes de las asignaturas por cluster y general
-# resumen_asignaturas_encuesta
-# resumen_general_asignaturas_encuesta
-# # Proporcion de las asignaturas
-# proporcion_asignatura_cluster
-# # Concentración de las asignaturas
-# concentracion_estudiante_encuesta
-# resumen_concentracion_encuesta
-
-
-# Cluster Bitácora - Selección K ====
-
-set.seed(10403)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *K a utilizar*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-pam_bitacora <- cluster::pam(
-  datos_cluster_bitacora,
-  k = 2
-)
-
-cluster_bitacora$Cluster <-
-  factor(pam_bitacora$clustering)
-
-tabla_dist_bitacora <- table(cluster_bitacora$Cluster)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Grafico de silueta*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-sil_bitacora <- cluster::silhouette(
-  pam_bitacora$clustering,
-  dist(datos_cluster_bitacora)
-)
-
-mean(sil_bitacora[, "sil_width"])
-
-grafico_sil_bit <- plot(
-  sil_bitacora,
-  main = "Silueta - Bitácora"
-)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Que significa cada cluster*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-cluster_bitacora |>
-  dplyr::group_by(Cluster) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    Media_Dif = mean(Dif_Bitacora_Media),
-    Mediana_Dif = median(Dif_Bitacora_Media),
-    Media_SD = mean(Dif_Bitacora_SD),
-    Mediana_SD = median(Dif_Bitacora_SD),
-    .groups = "drop"
-  )
-
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Visualización de los cluster*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-graf_dis_bitacora <- ggplot(
-  cluster_bitacora,
-  aes( x = Dif_Bitacora_Media, y = Dif_Bitacora_SD, color = Cluster ) ) +
-  geom_point( size = 3, alpha = 0.8 ) +
-  labs( title = "Clusters de discrepancia de la bitacora", x = "Discrepancia media (horas/semana)", y = "Variabilidad de la discrepancia" ) +
-  theme_minimal()
-
-# Cluster Bitácora - creación de cluster ====
-
-set.seed(10403)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Caracterización de los cluster*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-#  Caracterización de los cluster
-datos_cluster_bitacora_caracteristicas <- cluster_bitacora |>
-  dplyr::select(ID, Cluster) |>
-  dplyr::left_join(
-    caracteristicas_estudiantes,
-    by = "ID"
-  )
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Resumen del cluster sobre n, Media_Dif, Mediana_Dif, y SD_Dif*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-#  Resumen del cluster sobre n, Media_Dif, Mediana_Dif, y SD_Dif
-resumen_cluster_bitacora <- cluster_bitacora |>
-  dplyr::group_by(Cluster) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    Media_Dif = mean(Dif_Bitacora_Media),
-    Mediana_Dif = median(Dif_Bitacora_Media),
-    SD_Dif = mean(Dif_Bitacora_SD),
-    .groups = "drop"
-  )
-
-
-#  Resumen media de los valores caracteristicas
-resumen_caracteristicas_bitacora <-
-  datos_cluster_bitacora_caracteristicas |>
-  dplyr::group_by(Cluster) |>
-  dplyr::summarise(
-    Nota = 
-      mean(Nota, na.rm = TRUE),
-    Carga_Percibida = 
-      mean(Carga_Percibida, na.rm = TRUE),
-    Dificultad = 
-      mean(Dificultad, na.rm = TRUE),
-    Importancia = 
-      mean(Importancia, na.rm = TRUE),
-    Motivacion = 
-      mean(Motivacion, na.rm = TRUE),
-    Dedicacion_Rendimiento = 
-      mean(Dedicacion_Rendimiento, na.rm = TRUE),
-    Estres_percibido = 
-      mean(Estres_percibido, na.rm = TRUE),
-    Tiempo_Insuficiente =
-      mean(Tiempo_Insuficiente, na.rm = TRUE),
-    Semestre_Abrumador =
-      mean(Semestre_Abrumador, na.rm = TRUE),
-    .groups = "drop"
-  )
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Pruebas de caracteristica Wilcom y Ficher*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-set.seed(10403)
-
-resultados_bitacora_numericos <- pruebas_numericas_cluster(
-  datos_cluster_bitacora_caracteristicas,
-  variables_comparar
-)
-
-set.seed(10403)
-
-resultados_bitacora_categoricos <- pruebas_categoricas_cluster(
-  datos_cluster_bitacora_caracteristicas,
-  variables_categoricas
-)
-
-resultados_cluster_bitacora <- dplyr::bind_rows(
-  resultados_bitacora_numericos,
-  resultados_bitacora_categoricos
-) |>
-  dplyr::mutate(
-    P_ajustado = p.adjust(
-      P_value,
-      method = "BH"
-    )
-  )
-
-resultados_cluster_bitacora
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Distrubución de las carreras de los estudiantes*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-tabla_carrera_bitacora <- datos_cluster_bitacora_caracteristicas |>
-  dplyr::count(
-    Carrera,
-    Cluster,
-    name = "N"
-  ) |>
-  dplyr::group_by(Carrera) |>
-  dplyr::mutate(
-    Total_Carrera = sum(N),
-    Porcentaje = N / Total_Carrera * 100
-  ) |>
-  dplyr::ungroup()
-
-tabla_carrera_bitacora
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Revisión Asignatura por Cluster*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-asignatura_cluster_bitacora <- tabla_completa_2 |>
-  dplyr::inner_join(
-    cluster_bitacora |>
-      dplyr::select(ID, Cluster),
-    by = "ID"
-  ) |>
-  dplyr::filter(
-    !is.na(Asignatura),
-    !is.na(Dif_Bitacora)
-  ) |>
-  dplyr::group_by(
-    Asignatura,
-    Cluster
-  ) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    Media_Dif = mean(Dif_Bitacora, na.rm = TRUE),
-    SD_Dif = sd(Dif_Bitacora, na.rm = TRUE),
-    .groups = "drop"
-  )
-
-tabla_asignatura_cluster_bitacora <- asignatura_cluster_bitacora |>
-  dplyr::select(
-    Asignatura,
-    Cluster,
-    N,
-    Media_Dif
-  ) |>
-  tidyr::pivot_wider(
-    names_from = Cluster,
-    values_from = c(N, Media_Dif),
-    names_prefix = "C"
-  ) |>
-  dplyr::mutate(
-    N_C1 = dplyr::coalesce(N_C1, 0L),
-    N_C2 = dplyr::coalesce(N_C2, 0L),
-    N_Total = N_C1 + N_C2,
-    Prop_C1 = N_C1 / N_Total,
-    Prop_C2 = N_C2 / N_Total,
-    Diferencia_Clusters = Media_Dif_C2 - Media_Dif_C1
-  ) |>
-  dplyr::arrange(
-    dplyr::desc(N_Total)
-  )
-
-tabla_asignatura_cluster_bitacora
-
-
-#'  *Resumen de las asignaturas dentro de bitacora*
 
 
 resumen_asignatura_bitacora <- tabla_completa_2 |>
@@ -5153,7 +6281,7 @@ resumen_asignatura_bitacora <- tabla_completa_2 |>
   ) |>
   dplyr::group_by(Asignatura) |>
   dplyr::summarise(
-    N = dplyr::n(),
+    N = dplyr::n_distinct(ID),
     Media = mean(Dif_Bitacora),
     SD = sd(Dif_Bitacora),
     Min = min(Dif_Bitacora),
@@ -5162,360 +6290,8 @@ resumen_asignatura_bitacora <- tabla_completa_2 |>
   ) |>
   dplyr::arrange(dplyr::desc(N))
 
-print(resumen_asignatura_bitacora, n = Inf)
+# codigo ----
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Revisar la concentración de las asignaturas dentro de la bitacora*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-concentracion_bitacora <- tabla_cluster |>
-  dplyr::inner_join(
-    cluster_bitacora |>
-      dplyr::select(ID, Cluster),
-    by = "ID"
-  ) |>
-  dplyr::group_by(Cluster) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    
-    Maxima_Absoluta_Media =
-      mean(Dif_Bitacora_Max_Absoluta, na.rm = TRUE),
-    
-    Mediana_Maxima_Absoluta =
-      median(Dif_Bitacora_Max_Absoluta, na.rm = TRUE),
-    
-    Discrepancia_Absoluta_Media =
-      mean(Dif_Bitacora_Media_Absoluta, na.rm = TRUE),
-    
-    Mediana_Discrepancia_Absoluta =
-      median(Dif_Bitacora_Media_Absoluta, na.rm = TRUE),
-    
-    SD_Media =
-      mean(Dif_Bitacora_SD, na.rm = TRUE),
-    
-    Proporcion_Positiva =
-      mean(Prop_Bitacora_Positiva, na.rm = TRUE),
-    
-    .groups = "drop"
-  )
-
-concentracion_bitacora
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Revisión sobre la calidad de los cluster en encuesta*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-set.seed(10403)
-
-datos_cb_bitacora <- datos_cluster_bitacora |>
-  dplyr::select(
-    Dif_Bitacora_Media,
-    Dif_Bitacora_SD
-  ) |>
-  scale()
-
-cb_bitacora <- clusterboot(
-  datos_cb_bitacora,
-  B = 1000,
-  bootmethod = "boot",
-  clustermethod = pamkCBI,
-  k = 2,
-  seed = 10403
-)
-
-cb_bitacora$bootmean
-cb_bitacora$bootbrd
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Revisión algo obsoleta*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-#'  *Distrubución de las carreras de los estudiantes*
-tabla_carrera_bitacora <- table(
-  factor(datos_cluster_bitacora_caracteristicas$Carrera),
-  factor(datos_cluster_bitacora_caracteristicas$Cluster)
-)
-
-#'  *Distribución de los niveles de los estudiantes*
-tabla_nivel_bitacora <- table(
-  datos_cluster_bitacora_caracteristicas$Nivel,
-  datos_cluster_bitacora_caracteristicas$Cluster
-)
-
-
-#'  *Distribución dentro de cada carrera y nive*
-dist_carrera_bitacora <- prop.table(
-  tabla_carrera_bitacora,
-  margin = 1
-)
-
-dist_nivel_bitacora <- prop.table(
-  tabla_nivel_bitacora,
-  margin = 1
-)
-
-
-#'  *Distribución relación carrera-nivel de Encuesta*
-
-car_niv_bitacora <- table(
-  datos_cluster_bitacora_caracteristicas$Carrera,
-  datos_cluster_bitacora_caracteristicas$Nivel
-)
-
-car_niv_dist_bitacora <- prop.table(
-  table(
-    datos_cluster_bitacora_caracteristicas$Carrera,
-    datos_cluster_bitacora_caracteristicas$Nivel
-  ),
-  margin = 1
-)
-
-#'  *Evaluación de la relación de las carreras y nivel* 
-
-
-tabla_carrera_nivel_bitacora <- table(
-  factor(datos_cluster_bitacora_caracteristicas$Carrera),
-  factor(datos_cluster_bitacora_caracteristicas$Nivel)
-)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#'  *Evaluación Cramer*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-v_cramer_car_bitacora <- CramerV(tabla_carrera_bitacora)
-v_cramer_niv_bitacora <- CramerV(tabla_nivel_bitacora)
-v_cramer_car_niv_bitacora <- CramerV(tabla_carrera_nivel_bitacora)
-
-
-#'  *Prueba de la influencia de los valores en el cluster*
-efectos_bitacora <- efectos_cluster(
-  datos_cluster_bitacora_caracteristicas,
-  variables_comparar
-)
-
-
-#'  *Distribución de los valores de los estudiantes a los clusters*
-detalle_cluster_bitacora <- tabla_completa_2 |>
-  dplyr::select(
-    ID,
-    Carrera,
-    Nivel,
-    Asignatura,
-    Dif_Bitacora
-  ) |>
-  dplyr::left_join(
-    cluster_bitacora |>
-      dplyr::select(ID, Cluster),
-    by = "ID"
-  ) |>
-  dplyr::filter(
-    !is.na(Dif_Bitacora),
-    !is.na(Cluster)
-  )
-
-
-#'  *La distribución de las asignaturas en los cluster*
-asignaturas_cluster_bitacora <- detalle_cluster_bitacora |>
-  dplyr::count(
-    Asignatura,
-    Cluster,
-    name = "N"
-  ) |>
-  tidyr::pivot_wider(
-    names_from = Cluster,
-    values_from = N,
-    values_fill = 0,
-    names_prefix = "Cluster_"
-  )
-
-
-#'  *Resumen de las asignaturas dentro de los cluster sobre | Media_Dif, Mediana_Dif, SD_Dif*
-resumen_asignaturas_bitacora <- detalle_cluster_bitacora |>
-  dplyr::group_by(
-    Asignatura,
-    Cluster
-  ) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    Media_Dif = mean(
-      Dif_Bitacora,
-      na.rm = TRUE
-    ),
-    Mediana_Dif = median(
-      Dif_Bitacora,
-      na.rm = TRUE
-    ),
-    SD_Dif = sd(
-      Dif_Bitacora,
-      na.rm = TRUE
-    ),
-    .groups = "drop"
-  ) |>
-  dplyr::arrange(
-    dplyr::desc(abs(Media_Dif))
-  )
-
-
-#'  *Resumen en general de las asignaturas*
-resumen_general_asignaturas_bitacora <- detalle_cluster_bitacora |>
-  dplyr::group_by(Asignatura) |>
-  dplyr::summarise(
-    N = dplyr::n_distinct(ID),
-    
-    Media_Dif = mean(
-      Dif_Bitacora,
-      na.rm = TRUE
-    ),
-    
-    Mediana_Dif = median(
-      Dif_Bitacora,
-      na.rm = TRUE
-    ),
-    
-    SD_Dif = sd(
-      Dif_Bitacora,
-      na.rm = TRUE
-    ),
-    
-    Min = min(
-      Dif_Bitacora,
-      na.rm = TRUE
-    ),
-    
-    Max = max(
-      Dif_Bitacora,
-      na.rm = TRUE
-    ),
-    
-    .groups = "drop"
-  ) |>
-  dplyr::arrange(
-    dplyr::desc(Media_Dif)
-  )
-
-
-#'  *Resumen de las asignaturas dentro de los cluster*
-asignatura_cluster_bitacora <- detalle_cluster_bitacora |>
-  dplyr::group_by(Asignatura, Cluster) |>
-  dplyr::summarise(
-    N = dplyr::n_distinct(ID),
-    Media_Dif = mean(Dif_Bitacora, na.rm = TRUE),
-    Mediana_Dif = median(Dif_Bitacora, na.rm = TRUE),
-    SD_Dif = sd(Dif_Bitacora, na.rm = TRUE),
-    .groups = "drop"
-  ) |>
-  dplyr::arrange(
-    Asignatura,
-    Cluster
-  )
-
-
-#'  *Proporción de las asignaturas dentro de los cluster*
-proporcion_asignatura_cluster <- detalle_cluster_bitacora |>
-  dplyr::distinct(
-    ID,
-    Asignatura,
-    Cluster
-  ) |>
-  dplyr::count(
-    Asignatura,
-    Cluster,
-    name = "N"
-  ) |>
-  dplyr::group_by(Asignatura) |>
-  dplyr::mutate(
-    Total = sum(N),
-    Proporcion = N / Total
-  ) |>
-  dplyr::ungroup() |>
-  dplyr::arrange(
-    dplyr::desc(Total),
-    Asignatura,
-    Cluster
-  )
-
-
-#'  *Cocentraciones dentro de los cluster*
-#  Resumen de la concentración de los estudinates
-concentracion_estudiante_bitacora <- detalle_cluster_bitacora |>
-  dplyr::group_by(ID, Cluster) |>
-  dplyr::summarise(
-    
-    N_Asignaturas = dplyr::n(),
-    
-    Media_Dif = mean(Dif_Bitacora,na.rm = TRUE),
-    
-    SD_Dif = sd( Dif_Bitacora, na.rm = TRUE),
-    
-    Max_Dif = max( Dif_Bitacora, na.rm = TRUE),
-    
-    Min_Dif = min( Dif_Bitacora, na.rm = TRUE),
-    
-    # Mayor discrepancia absoluta
-    Max_Absoluta = max( abs(Dif_Bitacora), na.rm = TRUE),
-    
-    # Promedio de discrepancia absoluta
-    Media_Absoluta = mean( abs(Dif_Bitacora), na.rm = TRUE),
-    
-    # Proporción de asignaturas sobre SCT
-    Prop_Positivas = mean( Dif_Bitacora > 0, na.rm = TRUE),
-    
-    .groups = "drop"
-  )
-
-
-#  Resumen de la concentración de los cluster
-resumen_concentracion_bitacora <- concentracion_estudiante_bitacora |>
-  dplyr::group_by(Cluster) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    
-    Media_Max_Absoluta =
-      mean(Max_Absoluta, na.rm = TRUE),
-    
-    Mediana_Max_Absoluta =
-      median(Max_Absoluta, na.rm = TRUE),
-    
-    Media_Absoluta =
-      mean(Media_Absoluta, na.rm = TRUE),
-    
-    Media_SD =
-      mean(SD_Dif, na.rm = TRUE),
-    
-    Media_Prop_Positivas =
-      mean(Prop_Positivas, na.rm = TRUE),
-    
-    .groups = "drop"
-  )
-
-#'  *Casos Raros*
-
-asignatura_extrema <- detalle_cluster_bitacora |>
-  dplyr::group_by(ID) |>
-  dplyr::slice_max(
-    order_by = abs(Dif_Bitacora),
-    n = 1,
-    with_ties = FALSE
-  ) |>
-  dplyr::ungroup() |>
-  dplyr::select(
-    ID,
-    Cluster,
-    Asignatura,
-    Dif_Bitacora
-  ) |>
-  dplyr::arrange(
-    Cluster,
-    dplyr::desc(abs(Dif_Bitacora))
-  )
-
-#  Asignatura_ extrema en los clusteres
-asignaturas_extremas_cluster <- asignatura_extrema |>
-  dplyr::count(
-    Cluster,
-    Asignatura,
-    sort = TRUE
-  )
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #' *Comprobación de las semanas*
@@ -5538,95 +6314,73 @@ Semana_Resumen_MMS<-datos_modelo_bitacora |>
     .groups = "drop"
   )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Coberturas de las semanas de la bitácora*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ggsave(
+  "Variabilidad_Encuesta.png",
+  plot = graf_dis_encuesta,
+  width = 8,
+  height = 3.5,
+  dpi = 300
+)
 
-# Semana_Cobertura_Estudiante <- datos_modelo_bitacora |>
-#   group_by(ID) |>
-#   summarise(
-#     Semanas_Media = mean(Semanas_Registradas, na.rm = TRUE),
-#     Semanas_Mediana = median(Semanas_Registradas, na.rm = TRUE),
-#     Semanas_Min = min(Semanas_Registradas, na.rm = TRUE),
-#     Semanas_Max = max(Semanas_Registradas, na.rm = TRUE),
-#     .groups = "drop"
-#   )
-# 
-# Semana_Cobertura_Cluster <- datos_cluster_bitacora_caracteristicas |>
-#   select(ID, Cluster) |>
-#   left_join(cobertura_estudiante, by = "ID")
-# 
-# Semana_Resumen_Cluster <- Semana_Cobertura_Cluster |>
-#   group_by(Cluster) |>
-#   summarise(
-#     N = n(),
-#     Media_Semanas = mean(Semanas_Media),
-#     Mediana_Semanas = median(Semanas_Mediana),
-#     Media_Min = mean(Semanas_Min),
-#     Media_Max = mean(Semanas_Max),
-#     .groups = "drop"
-#   )
-# 
-# Semana_Prueba_Wilcox <- wilcox.test(
-#   Semanas_Mediana ~ Cluster,
-#   data = cobertura_cluster,
-#   exact = FALSE
-# )
-# # Entrega de datos
-# 
-# Semana_Prueba_Spear
-# Semana_Resumen_MMS
-# Semana_Cobertura_Estudiante
-# Semana_Resumen_Cluster
-# Semana_Prueba_Wilcox
+ggsave(
+  "Variabilidad_Bitacora.png",
+  plot = graf_dis_bitacora,
+  width = 8,
+  height = 5,
+  dpi = 300
+)
 
-# Cluster Bitácora - Entrega ----
-# # K de los cluster
-# pam_bitacora
-# # Distancia de los K
-# tabla_dist_bitacora
-# #Silueta de los K
-# sil_bitacora
-# grafico_sil_bit
-# graf_dis_bitacora
-# # Caracterización
-# datos_cluster_bitacora_caracteristicas
-# # Resumen de los cluster
-# resumen_cluster_bitacora
-# resumen_caracteristicas_bitacora
-# # Prueba de Wilcom y Ficher
-# pruebas_bitacora
-# categoricas_bitacora
-# # Distribución de las carreraas y Niveles
-# tabla_carrera_bitacora
-# tabla_nivel_bitacora
-# # Distancia de las carreras y niveles
-# dist_carrera_bitacora
-# dist_nivel_bitacora
-# # Proporción carrera y nivel
-# car_niv_bitacora
-# car_niv_dist_bitacora
-# # Pruebas de Cramer
-# v_cramer_car_bitacora
-# v_cramer_niv_bitacora
-# v_cramer_car_niv_bitacora
-# # Efecto de las caracteristicas oridnales
-# efectos_bitacora
-# # Detalles de los clusters
-# detalle_cluster_bitacora
-# # Distribución de las asignaturas en los clusters
-# asignaturas_cluster_bitacora
-# # Resumenes de las asignaturas por cluster y general
-# resumen_asignaturas_bitacora
-# resumen_general_asignaturas_bitacora
-# # Proporcion de las asignaturas
-# proporcion_asignatura_cluster
-# # Concentración de las asignaturas
-# concentracion_estudiante_bitacora
-# resumen_concentracion_bitacora
-# # Casos raros
-# asignatura_extrema
-# asignaturas_extremas_cluster
+ggsave(
+  "Gap_Bitacora.png",
+  plot = graf_gap_bitacora,
+  width = 7,
+  height = 5,
+  dpi = 300
+)
+
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Exportación de gráficos de variabilidad*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+dir.create("Graficos_Tesis_2_9", showWarnings = FALSE)
+
+ggsave(
+  filename = "Variabilidad_Encuesta.png",
+  plot = graf_dis_encuesta,
+  path = "Graficos_Tesis_2_9",
+  width = 8,
+  height = 3.5,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+ggsave(
+  filename = "Variabilidad_Bitacora.png",
+  plot = graf_dis_bitacora,
+  path = "Graficos_Tesis_2_9",
+  width = 8,
+  height = 5,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+ggsave(
+  filename = "Gap_Bitacora.png",
+  plot = graf_gap_bitacora,
+  path = "Graficos_Tesis_2_9",
+  width = 7,
+  height = 5,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+# Abrir la carpeta de los gráficos en Windows
+shell.exec(normalizePath("Graficos_Tesis_2_9"))
+
 
 # Graficos para el cluster ====
 
@@ -5694,17 +6448,17 @@ ggplot(k_bitacora, aes(K, Silueta)) +
 
 # P-Value y tamaño de efecto
 
-tabla_pruebas_bitacora <- pruebas_bitacora |>
-  dplyr::left_join(
-    efectos_bitacora,
-    by = "Variable"
-  )
-
-tabla_pruebas_encuesta <- pruebas_encuesta |>
-  dplyr::left_join(
-    efectos_encuesta,
-    by = "Variable"
-  )
+# tabla_pruebas_bitacora <- pruebas_bitacora |>
+#   dplyr::left_join(
+#     efectos_bitacora,
+#     by = "Variable"
+#   )
+# 
+# tabla_pruebas_encuesta <- pruebas_encuesta |>
+#   dplyr::left_join(
+#     efectos_encuesta,
+#     by = "Variable"
+#   )
 
 
 #' *Gráficos distribución de cluster según carrera*
@@ -6048,2816 +6802,3 @@ save(
   asignaturas_extremas_cluster,
   file = "datos_cluster.RData"
 )
-
-# OBSOLETO Selección Modelo ####
-
-# funcion obsoleta
-seleccion_modelo <- function(modelo, referencia){
-  comparacion <- paste0("^", referencia,".diff|diff.",referencia)
-  tabla <- modelo$statistics$RMSE[
-    grepl(comparacion, names(modelo$statistic$RMSE))]
-  nombres <- names(tabla)
-  for(i in seq_along(tabla)){
-    nombre <- nombres[i]
-    partes <- strsplit(nombre, "\\.diff\\.")[[1]]
-    modelo1 <- partes[1]
-    modelo2 <- partes[2]
-    cat(modelo1, "vs", modelo2, "\n")
-    if(tabla[[i]]$p.value < 0.05 && tabla[[i]]$estimate < 0){
-      cat(modelo1, "es estadísticamente mejor\n")
-    } else if(tabla[[i]]$p.value < 0.05 && tabla[[i]]$estimate > 0){
-      cat(modelo2, "es estadísticamente mejor\n")
-    } else{
-      cat(modelo1, "y", modelo2, "empatan estadísticamente\n")
-    }
-  }
-}
-
-# Comparación entre los modelos en la encuesta
-top_5_encuesta <- comparacion_completa_encuesta |>
-  dplyr::filter(Metodo != "Baseline") |>
-  dplyr::arrange(RMSE) |>
-  dplyr::slice_head(n = 5) |>
-  dplyr::pull(Metodo)
-
-modelos_top_encuesta <- lapply(
-  top_5_encuesta,
-  function(metodo) {
-    comparacion_Dif_Encuesta[[metodo]]$algoritmo
-  }
-)
-
-names(modelos_top_encuesta) <- top_5_encuesta
-
-Com_Mod_Top_Dif_Encuesta <- caret::resamples(
-  modelos_top_encuesta
-)
-
-dis_E_RMSE <- bwplot(
-  Com_Mod_Top_Dif_Encuesta,
-  metric = "RMSE",
-  par.settings = list(
-    par.xlab.text = list(cex = 1.4),
-    par.ylab.text = list(cex = 1.4),
-    axis.text = list(cex = 1.3)
-  )
-)
-
-dis_E_RMSE
-
-# Comparación entre los modelos en la bitacora
-top_5_bitacora <- comparacion_completa_bitacora |>
-  dplyr::filter(Metodo != "Baseline") |>
-  dplyr::arrange(RMSE) |>
-  dplyr::slice_head(n = 5) |>
-  dplyr::pull(Metodo)
-
-modelos_top_bitacora <- lapply(
-  top_5_bitacora,
-  function(metodo) {
-    comparacion_Dif_Bitacora[[metodo]]$algoritmo
-  }
-)
-
-names(modelos_top_bitacora) <- top_5_bitacora
-
-Com_Mod_Top_Dif_Bitacora <- caret::resamples(
-  modelos_top_bitacora
-)
-
-dis_B_RMSE <- bwplot(
-  Com_Mod_Top_Dif_Bitacora,
-  metric = "RMSE",
-  par.settings = list(
-    par.xlab.text = list(cex = 1.4),
-    par.ylab.text = list(cex = 1.4),
-    axis.text = list(cex = 1.3)
-  )
-)
-
-dis_B_RMSE
-
-save(
-  dis_E_RMSE,
-  dis_B_RMSE,
-  file = "Datos_Selección_modelos.RData"
-)
-# OBSOLETO Concordancia de lin ----
-
-datos_lin_bitacora <- tabla_descriptiva |>
-  dplyr::select(
-    Carga_academica_efectiva,
-    Carga_Declarada_Bitacora
-  ) |>
-  tidyr::drop_na()
-
-Lin_Dif_Bitacora <- DescTools::CCC(
-  datos_lin_bitacora$Carga_academica_efectiva,
-  datos_lin_bitacora$Carga_Declarada_Bitacora
-)
-
-datos_lin_encuesta <- tabla_descriptiva |>
-  dplyr::select(
-    Carga_academica_efectiva,
-    Carga_Declarada_Encuesta
-  ) |>
-  tidyr::drop_na()
-
-Lin_Dif_Encuesta <- DescTools::CCC(
-  datos_lin_encuesta$Carga_academica_efectiva,
-  datos_lin_encuesta$Carga_Declarada_Encuesta
-)
-
-Lin_mod_Dif_Encuesta <- ggplot(datos_lin_encuesta,
-                               aes(Carga_academica_efectiva,
-                                   Carga_Declarada_Encuesta)) +
-  geom_point(alpha=.6) +
-  geom_abline(
-    slope = 1,
-    intercept = 0,
-    colour = "red",
-    linetype = 2
-  ) +
-  labs(
-    x = "Carga Estimada SCT (horas/semana)",
-    y = "Carga Declarada Encuesta (horas/semana)"
-  ) +
-  theme_minimal()
-
-Lin_mod_Dif_Bitacora <- ggplot(datos_lin_bitacora,
-                               aes(Carga_academica_efectiva,
-                                   Carga_Declarada_Bitacora)) +
-  geom_point(alpha=.6) +
-  geom_abline(
-    slope = 1,
-    intercept = 0,
-    colour = "red",
-    linetype = 2
-  ) +
-  labs(
-    x = "Carga Estimada SCT (horas/semana)",
-    y = "Carga Declarada Bitácora (horas/semana)"
-  ) +
-  theme_minimal()
-
-save(
-  Lin_Dif_Bitacora,
-  Lin_Dif_Encuesta,
-  Lin_mod_Dif_Encuesta,
-  Lin_mod_Dif_Bitacora,
-  file = "Datos_Lim.RData"
-)
-
-# OBSOLETO Modelo Mixto Dif_Encuesta ----
-
-#' *Datos Previos* 
-tabla_completa_2 <- tabla_completa_2 |>
-  mutate(
-    Dif_Encuesta = Carga_Declarada_Encuesta - Carga_academica_efectiva,
-    Dif_Bitacora = Carga_Declarada_Bitacora - Carga_academica_efectiva
-  )
-
-tabla_completa_2$Carrera <- factor(tabla_completa_2$Carrera)
-tabla_completa_2$Asignatura <- factor(tabla_completa_2$Asignatura)
-
-# Datos Diferencias
-variables <- names(tabla_completa_2)
-variables <- variables[!variables %in% c("ID", "Asignatura", "Dif_Bitacora", "Carga_Declarada_Bitacora")]
-
-variables_modelo <- c(
-  "Dif_Encuesta",
-  "ID",
-  "Asignatura",
-  variables
-)
-
-datos_modelo <- tabla_completa_2 |>
-  dplyr::select(all_of(variables_modelo)) |>
-  tidyr::drop_na()
-
-#' *Solo variables aleatorias*
-MME_Personal <- lmer(
-  Dif_Encuesta ~
-    (1|ID)+
-    (1|Asignatura) +
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta,
-  data = datos_modelo,
-  REML = FALSE
-)
-
-
-#' *Agregando variables academicas*
-MME_Academica <- lmer(
-  Dif_Encuesta ~ 
-    Nota+
-    Carrera+
-    Nivel+
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta +
-    (1|ID)+
-    (1|Asignatura),
-  data = datos_modelo,
-  REML = FALSE
-)
-
-
-#' *Modelo Con todas las variables*
-
-MME_Completo <- lmer(
-  Dif_Encuesta ~
-    Nota +
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta +
-    Factor_Salud +
-    Carrera +
-    Nivel +
-    Factor_Responsabilidad +
-    Factor_Viaje +
-    Factor_Financiamiento +
-    Factor_Establecimiento_Escolar +
-    (1|ID) +
-    (1|Asignatura),
-  data = datos_modelo,
-  REML = FALSE
-)
-
-#' *Comparación*
-mixto_comparacion_E <- anova(
-  MME_Personal,
-  MME_Academica,
-  MME_Completo
-)
-
-coef_personal_encuesta <-
-  crear_tabla_coeficientes(MME_Personal)
-
-var_encuesta <- crear_tabla_varianza(MME_Personal) |>
-  dplyr::mutate(
-    Discrepancia = "Encuesta - SCT"
-  )
-
-icc_encuesta <- calcular_icc(MME_Personal) |>
-  dplyr::mutate(
-    Grupo = dplyr::recode(
-      Componente,
-      "Estudiante" = "ID",
-      "Asignatura" = "Asignatura"
-    )
-  ) |>
-  dplyr::select(
-    Grupo,
-    ICC
-  )
-
-save(
-  MME_Personal,
-  MME_Academica,
-  MME_Completo,
-  mixto_comparacion_E,
-  coef_personal_encuesta,
-  icc_encuesta,
-  var_encuesta,
-  file = "Datos_Mixto_Encuesta.RData"
-)
-
-# OBSOLETO Modelo Mixto Dif_Bitácora ----
-
-variables <- names(tabla_completa_2)
-variables <- variables[!variables %in% c( "ID", "Asignatura", "Dif_Encuesta", "Carga_Declarada_Encuesta" )]
-
-variables_modelo <- c(
-  "Dif_Bitacora",
-  "ID",
-  "Asignatura",
-  variables
-)
-
-datos_modelo <- tabla_completa_2 |>
-  dplyr::select(all_of(variables_modelo)) |>
-  tidyr::drop_na()
-
-#' *Solo variables aleatorias*
-MMB_Personal <- lmer(
-  Dif_Bitacora ~
-    (1|ID)+
-    (1|Asignatura) +
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta,
-  data = datos_modelo,
-  REML = FALSE
-)
-
-#' *Agregando variables academicas*
-MMB_Academica <- lmer(
-  Dif_Bitacora ~ 
-    Nota+
-    Carrera+
-    Nivel+
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta +
-    (1|ID)+
-    (1|Asignatura),
-  data = datos_modelo,
-  REML = FALSE
-)
-
-MMB_Completo <- lmer(
-  Dif_Bitacora ~
-    Nota +
-    Carga_Percibida_Encuesta +
-    Semestre_Abrumador +
-    Tiempo_Insuficiente +
-    Estres_percibido +
-    Dificultad_Percibida_Encuesta +
-    Importancia_Percibida_Encuesta +
-    Motivacion_Percibida_Encuesta +
-    Dedicacion_Rendimiento_Encuesta +
-    Factor_Salud +
-    Carrera +
-    Nivel +
-    Factor_Responsabilidad +
-    Factor_Viaje +
-    Factor_Financiamiento +
-    Factor_Establecimiento_Escolar +
-    (1|ID) +
-    (1|Asignatura),
-  data = datos_modelo,
-  REML = FALSE
-)
-
-
-mixto_comparacion_B <- anova(
-  MMB_Personal,
-  MMB_Academica,
-  MMB_Completo
-)
-
-coef_academica_bitacora <-
-  crear_tabla_coeficientes(MMB_Academica)
-
-coef_personal_bitacora <-
-  crear_tabla_coeficientes(MMB_Personal)
-
-var_bitacora <- crear_tabla_varianza(MMB_Personal) |>
-  dplyr::mutate(
-    Discrepancia = "Bitácora - SCT"
-  )
-
-icc_bitacora <- calcular_icc(MMB_Personal) |>
-  dplyr::mutate(
-    Grupo = dplyr::recode(
-      Componente,
-      "Estudiante" = "ID",
-      "Asignatura" = "Asignatura"
-    )
-  ) |>
-  dplyr::select( Grupo, ICC )
-
-save(
-  MMB_Personal,
-  MMB_Academica,
-  MMB_Completo,
-  mixto_comparacion_B,
-  coef_academica_bitacora,
-  coef_personal_bitacora,
-  icc_bitacora,
-  var_bitacora,
-  file = "Datos_Mixto_Bitacora.RData"
-)
-
-# OBSOLETO Validación Cruzada Comparación Modelos Encuesta ----
-
-modelo_Dif_Encuesta <- tabla_Dif |>
-  dplyr::select(
-    -c(
-      Carga_academica_efectiva,
-      Carga_Declarada_Encuesta,
-      Carga_Declarada_Bitacora,
-      Dif_Bitacora,
-      
-      # Evitar fuga de información
-      Horas_Totales,
-      Semanas_Registradas
-    )
-  ) |>
-  dplyr::filter(!is.na(Dif_Encuesta))
-
-#' *Modelamiento Dif_Encuesta*
-
-# Folds agrupados por estudiante
-control_encuesta <- entrenar_modelo(modelo_Dif_Encuesta)
-
-comparacion_Dif_Encuesta <- setNames(
-  lapply(
-    metodos,
-    \(x) evaluar_modelo(
-      modelo_Dif_Encuesta,
-      "Dif_Encuesta",
-      x,
-      control_encuesta
-    )
-  ),
-  metodos
-)
-
-# Las bases de la encuesta
-baseline_Dif_Encuesta <- calcular_baseline( datos = modelo_Dif_Encuesta, objetivo = "Dif_Encuesta", control = control_encuesta)
-
-rmse_baseline_encuesta <- mean( baseline_Dif_Encuesta$RMSE, na.rm = TRUE)
-mae_baseline_encuesta <- mean( baseline_Dif_Encuesta$MAE, na.rm = TRUE)
-rmse_sd_baseline_encuesta <- sd( baseline_Dif_Encuesta$RMSE, na.rm = TRUE)
-mae_sd_baseline_encuesta <- sd( baseline_Dif_Encuesta$MAE, na.rm = TRUE)
-
-# Construir tabla de los algoritmos
-Com_Tab_Dif_Encuesta <- dplyr::bind_rows(
-  lapply(
-    comparacion_Dif_Encuesta,
-    function(x) x$metricas
-  )
-)
-
-rownames(Com_Tab_Dif_Encuesta) <- NULL
-
-Com_Tab_Dif_Encuesta <- Com_Tab_Dif_Encuesta |>
-  dplyr::mutate(
-    Mejora_RMSE = 100 * (
-      rmse_baseline_encuesta - RMSE
-    ) / rmse_baseline_encuesta
-  ) |>
-  dplyr::arrange(RMSE)
-
-# Fila de la baseline para la tabla
-fila_baseline_encuesta <- data.frame(
-  Metodo = "Baseline",
-  RMSE = rmse_baseline_encuesta,
-  RMSE_SD = rmse_sd_baseline_encuesta,
-  MAE = mae_baseline_encuesta,
-  MAE_SD = mae_sd_baseline_encuesta,
-  
-  # Por definición, la referencia
-  # basada en la media tiene R2 ≈ 0
-  R2 = 0,
-  R2_SD = NA,
-  
-  Mejora_RMSE = 0
-)
-
-# Union de las tablas
-Com_Tab_Dif_Encuesta_Final <- dplyr::bind_rows(
-  Com_Tab_Dif_Encuesta,
-  fila_baseline_encuesta
-)
-
-# OBSOLETO Validación Cruzada Comparación Modelos Bitácora ----
-
-modelo_Dif_Bitacora <- tabla_Dif |>
-  dplyr::select(
-    -c(
-      Carga_academica_efectiva,
-      Carga_Declarada_Encuesta,
-      Carga_Declarada_Bitacora,
-      Dif_Encuesta,
-      
-      # Evitar fuga de información
-      Horas_Totales,
-      Semanas_Registradas
-    )
-  ) |>
-  dplyr::filter(!is.na(Dif_Bitacora))
-
-#' *Modelamiento Dif_Bitacora*
-
-# Folds agrupados por estudiante
-control_bitacora <- entrenar_modelo(
-  modelo_Dif_Bitacora
-)
-
-comparacion_Dif_Bitacora <- setNames(
-  lapply(
-    metodos,
-    \(x) evaluar_modelo(
-      modelo_Dif_Bitacora,
-      "Dif_Bitacora",
-      x,
-      control_bitacora
-    )
-  ),
-  metodos
-)
-
-# Las bases de la Bitacora
-baseline_Dif_Bitacora <- calcular_baseline( datos = modelo_Dif_Bitacora, objetivo = "Dif_Bitacora", control = control_bitacora)
-
-rmse_baseline_bitacora <- mean( baseline_Dif_Bitacora$RMSE, na.rm = TRUE)
-mae_baseline_bitacora <- mean( baseline_Dif_Bitacora$MAE, na.rm = TRUE)
-rmse_sd_baseline_bitacora <- sd( baseline_Dif_Bitacora$RMSE, na.rm = TRUE)
-mae_sd_baseline_bitacora <- sd( baseline_Dif_Bitacora$MAE, na.rm = TRUE)
-r2_baseline_bitacora <- mean( baseline_Dif_Bitacora$R2, na.rm = TRUE)
-r2_sd_baseline_bitacora <- sd( baseline_Dif_Bitacora$R2, na.rm = TRUE)
-
-# Construir tabla de los algoritmos
-Com_Tab_Dif_Bitacora <- do.call(
-  rbind,
-  lapply(
-    comparacion_Dif_Bitacora,
-    \(x) x$metricas
-  )
-)
-rownames(Com_Tab_Dif_Bitacora) <- NULL
-
-Com_Tab_Dif_Bitacora <- Com_Tab_Dif_Bitacora |>
-  dplyr::mutate(
-    Mejora_RMSE = 100 * (
-      rmse_baseline_bitacora - RMSE
-    ) / rmse_baseline_bitacora
-  ) |>
-  dplyr::arrange(RMSE)
-
-# Fila de la baseline para la tabla
-fila_baseline_bitacora <- data.frame(
-  Metodo = "Baseline",
-  RMSE = rmse_baseline_bitacora,
-  RMSE_SD = rmse_sd_baseline_bitacora,
-  MAE = mae_baseline_bitacora,
-  MAE_SD = mae_sd_baseline_bitacora,
-  
-  # Por definición, la referencia
-  # basada en la media tiene R2 ≈ 0
-  R2 = r2_baseline_bitacora,
-  R2_SD = r2_sd_baseline_bitacora,
-  
-  Mejora_RMSE = 0
-)
-
-# Union de las tablas
-Com_Tab_Dif_Bitacora_Final <- dplyr::bind_rows(
-  Com_Tab_Dif_Bitacora,
-  fila_baseline_bitacora
-)
-
-# Código no utilizado ----
-
-# Revisar la silueta
-sil_k4 <- silhouette(
-  pam_encuesta_4,
-  dist(datos_cluster_encuesta)
-)
-
-sli_com_k4 <- aggregate(
-  sil_k4[, "sil_width"],
-  by = list(Cluster = sil_k4[, "cluster"]),
-  FUN = mean
-)
-
-grafico_sil_enc_4 <- plot(
-  sil_k4,
-  main = "silueta - Encuesta"
-)
-
-sil_k6 <- silhouette(
-  pam_encuesta_6,
-  dist(datos_cluster_encuesta)
-)
-
-sli_com_k6 <- aggregate(
-  sil_k6[, "sil_width"],
-  by = list(Cluster = sil_k6[, "cluster"]),
-  FUN = mean
-)
-
-grafico_sil_enc_6 <- plot(
-  sil_k4,
-  main = "silueta - Encuesta"
-)
-
-# Generación de modelos proporcionales con los estudiantes
-
-modelo_proporcional_encuesta <- lmer(
-  Diferencia ~ Promedio + (1 | ID),
-  data = datos_encuesta,
-  REML = FALSE
-)
-
-modelo_proporcional_bitacora <- lmer(
-  Diferencia ~ Promedio + (1 | ID),
-  data = datos_bitacora,
-  REML = FALSE
-)
-
-coef_encuesta <- summary(modelo_proporcional_encuesta)$coefficients
-coef_bitacora <- summary(modelo_proporcional_bitacora)$coefficients
-
-# Intervalo de confianza
-ic_encuesta <- confint(
-  modelo_proporcional_encuesta,
-  parm = "Promedio",
-  method = "Wald"
-)
-
-ic_bitacora <- confint(
-  modelo_proporcional_bitacora,
-  parm = "Promedio",
-  method = "Wald"
-)
-
-#' * Modelos de las distintas cargas académicas, sin las asignaturas*
-modelo_nota <- tabla_completa %>% select( !c( "Carga_academica_efectiva", "TEL", "Carga_Declarada_Encuesta", "Carga_Declarada_Bitacora", "Carga_Percibida_Encuesta" ), -starts_with("Asignatura"))
-modelo_Declarada_E <- tabla_completa %>% select( !c( "Carga_academica_efectiva", "TEL", "Nota", "Carga_Declarada_Bitacora", "Carga_Percibida_Encuesta"), -starts_with("Asignatura"))
-modelo_Declarada_B <- tabla_completa %>% select( !c( "Carga_academica_efectiva", "TEL", "Nota", "Carga_Declarada_Encuesta", "Carga_Percibida_Encuesta"), -starts_with("Asignatura"))
-modelo_Efectiva <- tabla_completa %>% select( !c("Carga_Declarada_Bitacora", "TEL", "Nota", "Carga_Declarada_Encuesta", "Carga_Percibida_Encuesta"), -starts_with("Asignatura"))
-modelo_Percibida <- tabla_completa %>% select( !c( "Carga_Declarada_Bitacora", "TEL", "Nota", "Carga_Declarada_Encuesta", "Carga_academica_efectiva"), -starts_with("Asignatura"))
-
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revisión de los sesgos*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-
-resultados_fisher <- lapply(
-  variables_categoricas,
-  function(variable) {
-    
-    tabla <- table(
-      sesgo_estudiantes[[variable]],
-      sesgo_estudiantes$RespondioBitacora
-    )
-    
-    prueba <- fisher.test(
-      tabla,
-      simulate.p.value = TRUE,
-      B = 100000
-    )
-    
-    data.frame(
-      Variable = variable,
-      P_value = prueba$p.value
-    )
-  }
-) |>
-  dplyr::bind_rows()
-
-resultados_wilcox <- lapply(
-  variables_ordinales,
-  function(variable) {
-    
-    prueba <- wilcox.test(
-      sesgo_estudiantes[[variable]] ~
-        sesgo_estudiantes$RespondioBitacora
-    )
-    
-    data.frame(
-      Variable = variable,
-      P_value = prueba$p.value
-    )
-  }
-) |>
-  dplyr::bind_rows()
-
-resultados_sesgo <- bind_rows(
-  resultados_fisher |> mutate(Prueba = "Fisher"),
-  resultados_wilcox |> mutate(Prueba = "Wilcoxon")
-) |>
-  mutate(
-    P_ajustado = p.adjust(
-      P_value,
-      method = "BH"
-    )
-  )
-
-resultados_sesgo <- resultados_sesgo|>
-  select(
-    "Variable",
-    "Prueba",
-    "P_value",
-    "P_ajustado"
-  )
-
-nombres_sesgo <- names(sesgo_estudiantes)
-
-#'*Eliminar los datos NA*
-# Debido a que los algoritmos no puedes calcular la probabilidad de predicir un dato inexitente
-# hay que eliminarlo preantivamente
-
-modelo_nota <- modelo_nota |>
-  dplyr::filter(!is.na(Nota))
-# Hay 10 Notas que son NA
-
-modelo_Efectiva <- modelo_Efectiva |>
-  dplyr::filter(!is.na(Carga_academica_efectiva))
-# hay 1 Carga académica efectiva que son NA
-
-modelo_Declarada_E <- modelo_Declarada_E |>
-  dplyr::filter(!is.na(Carga_Declarada_Encuesta))
-# hay 0 Carga académica declarada en la encuesta que son NA
-
-modelo_Declarada_B <- modelo_Declarada_B |>
-  dplyr::filter(!is.na(Carga_Declarada_Bitacora))
-# hay 65 Carga académica declara en la bitácora que son NA
-
-modelo_Percibida <- modelo_Percibida |>
-  dplyr::filter(!is.na(Carga_Percibida_Encuesta))
-# Hay 1 Carga académica percibida que son NA
-
-# Se puede notar que las filas eliminadas de la mayoria de los modelos son leves
-# pero queda claro que hay una exclución la carga academica declarada bitacora
-# hay que comprobar que no se tiene sesgo debido a la eliminación
-
-#' * Modelo con asignaturas asociadas a las notas *
-# En caso de ser necesario compararlos con los de sin asignaturas
-M_Nota_Asignatura <- tabla_completa |>
-  select(
-    !c( "Carga_academica_efectiva", "TEL", "Carga_Declarada_Encuesta", "Carga_Declarada_Bitacora", "Carga_Percibida_Encuesta" )
-  )
-M_DeclaradaE_Asignatura <- tabla_completa |>
-  select(
-    !c( "Carga_academica_efectiva", "TEL", "Nota", "Carga_Declarada_Bitacora", "Carga_Percibida_Encuesta")
-  )
-M_DeclaradaB_Asignatura <- tabla_completa |>
-  select(
-    !c( "Carga_academica_efectiva", "TEL", "Nota", "Carga_Declarada_Encuesta", "Carga_Percibida_Encuesta")
-  )
-
-#Si bien se genero el modelo de efectiva con asignatura, no se realizara un análisis
-M_Efectiva_Asignatura <- tabla_completa |>
-  select(
-    !c("Carga_Declarada_Bitacora", "TEL", "Nota", "Carga_Declarada_Encuesta", "Carga_Percibida_Encuesta")
-  )
-
-M_percibida_Asignatura <- tabla_completa |>
-  select(
-    !c( "Carga_Declarada_Bitacora", "TEL", "Nota", "Carga_Declarada_Encuesta", "Carga_academica_efectiva")
-  )
-
-# Caracterización
-
-#caractirización de los datos en escalas
-caracterización <- c()
-
-tabla_prueba <- tabla_factores %>%
-  count(Semestre_Abrumador) %>%
-  mutate(porcentaje = n/sum(n)*100)
-caracterización[["C_Semestre_abrumador"]] <- tabla_prueba
-
-tabla_prueba <- tabla_factores %>%
-  count(Tiempo_Insuficiente) %>%
-  mutate(porcentaje = n/sum(n)*100)
-caracterización[["C_Tiempo_Insuficiente"]] <- tabla_prueba
-
-tabla_prueba <- tabla_factores %>%
-  count(Estres_percibido) %>%
-  mutate(porcentaje = n/sum(n)*100)
-caracterización[["C_Estres_Percibido"]] <- tabla_prueba
-
-
-tabla_prueba <- tabla_factores %>%
-  count(Factor_Responsabilidad) %>%
-  mutate(porcentaje = n/sum(n)*100)
-caracterización[["C_Factor_Responsabilidad"]] <- tabla_prueba
-
-tabla_prueba <- tabla_factores %>%
-  count(Factor_Viaje) %>%
-  mutate(porcentaje = n/sum(n)*100)
-caracterización[["C_Factor_Viaje"]] <- tabla_prueba
-
-tabla_prueba <- tabla_factores %>%
-  count(Factor_Salud) %>%
-  mutate(porcentaje = n/sum(n)*100)
-caracterización[["C_Factor_Salud"]] <- tabla_prueba
-
-tabla_prueba <- tabla_factores %>%
-  count(Factor_Establecimiento_Escolar) %>%
-  mutate(porcentaje = n/sum(n)*100)
-caracterización[["C_Factor_Establecimiento_Escolar"]] <- tabla_prueba
-
-#Caracterización de las variables numericas de las tablas (Declara, efectiva, notas)
-variables <- data.frame(
-  Categoria = character(),
-  Media = numeric(),
-  Mediana = numeric(),
-  SD = numeric(),
-  Min = numeric(),
-  Max = numeric()
-)
-
-tabla_prueba <- tabla_descriptiva_factor %>%
-  summarise(
-    Categoria = "Nota",
-    Media = mean(Nota, na.rm = TRUE),
-    Mediana = median(Nota, na.rm = TRUE),
-    SD = sd(Nota, na.rm = TRUE),
-    Min = min(Nota, na.rm = TRUE),
-    Max = max(Nota, na.rm = TRUE)
-  )
-variables <- bind_rows(variables, tabla_prueba)
-
-tabla_prueba <- tabla_descriptiva_factor %>%
-  summarise(
-    Categoria = "Carga_academica_efectiva",
-    Media = mean(Carga_academica_efectiva, na.rm = TRUE),
-    Mediana = median(Carga_academica_efectiva, na.rm = TRUE),
-    SD = sd(Carga_academica_efectiva, na.rm = TRUE),
-    Min = min(Carga_academica_efectiva, na.rm = TRUE),
-    Max = max(Carga_academica_efectiva, na.rm = TRUE)
-  )
-variables <- bind_rows(variables, tabla_prueba)
-
-tabla_prueba <- tabla_descriptiva_factor %>%
-  summarise(
-    Categoria = "Carga_Declarada_Encuesta",
-    Media = mean(Carga_Declarada_Encuesta, na.rm = TRUE),
-    Mediana = median(Carga_Declarada_Encuesta, na.rm = TRUE),
-    SD = sd(Carga_Declarada_Encuesta, na.rm = TRUE),
-    Min = min(Carga_Declarada_Encuesta, na.rm = TRUE),
-    Max = max(Carga_Declarada_Encuesta, na.rm = TRUE)
-  )
-variables <- bind_rows(variables, tabla_prueba)
-
-tabla_prueba <- tabla_descriptiva_factor %>%
-  summarise(
-    Categoria = "Carga_Declarada_Bitacora",
-    Media = mean(Carga_Declarada_Bitacora, na.rm = TRUE),
-    Mediana = median(Carga_Declarada_Bitacora, na.rm = TRUE),
-    SD = sd(Carga_Declarada_Bitacora, na.rm = TRUE),
-    Min = min(Carga_Declarada_Bitacora, na.rm = TRUE),
-    Max = max(Carga_Declarada_Bitacora, na.rm = TRUE)
-  )
-variables <- bind_rows(variables, tabla_prueba)
-
-
-#Caracterización de las asignaturas y carrera
-
-Ca_Asignatura <- tabla_descriptiva_factor %>%
-  group_by(Asignatura) %>%
-  summarise(
-    Nota = mean(Nota, na.rm = TRUE),
-    Carga_Declarada_Encuesta = mean(Carga_Declarada_Encuesta, na.rm = TRUE),
-    Carga_Declarada_Bitacora = mean(Carga_Declarada_Bitacora, na.rm = TRUE),
-    Carga_Academica_Efectiva = mean(Carga_academica_efectiva, na.rm = TRUE)
-  )
-
-Ca_Carrera <- tabla_descriptiva_factor %>%
-  group_by(Carrera) %>%
-  summarise(
-    Nota = mean(Nota, na.rm = TRUE),
-    Carga_Declarada_Encuesta = mean(Carga_Declarada_Encuesta, na.rm = TRUE),
-    Carga_Declarada_Bitacora = mean(Carga_Declarada_Bitacora, na.rm = TRUE),
-    Carga_Academica_Efectiva = mean(Carga_academica_efectiva, na.rm = TRUE)
-  )
-#matrices de correlacion bonita
-#CUATRO VARIABLES
-#por las tres tipo de correlaciones
-
-#rpubs, hacer las matrices globales, despues por la carrera
-#al subirlas, indicar como se mide, y de donde viene.
-
-
-#' *Cambio de codigo*
-
-
-
-#' *Resumen de los cluster*
-
-# Resumen de los datos de los cluster de la encuesta
-resumen_cluster_encuesta <- cluster_encuesta |>
-  dplyr::group_by(Cluster) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    # Media_Dif = mean(Dif_Encuesta_Media),
-    # Mediana_Dif = median(Dif_Encuesta_Media),
-    SD_Dif = mean(Dif_Encuesta_SD),
-    .groups = "drop"
-  )
-
-# Resumen de los datos de los cluster de la bitacora
-
-
-resumen_cluster_encuesta
-resumen_cluster_bitacora
-
-#' *Caracterización de los estudiantes*
-
-# Datos relacionados a las asignaturas
-variables_asignatura <- tabla_completa_2 |>
-  dplyr::group_by(ID) |>
-  dplyr::summarise(
-    Nota = mean(Nota, na.rm = TRUE),
-    
-    Carga_Percibida =
-      mean(Carga_Percibida_Encuesta, na.rm = TRUE),
-    
-    Dificultad =
-      mean(Dificultad_Percibida_Encuesta, na.rm = TRUE),
-    
-    Importancia =
-      mean(Importancia_Percibida_Encuesta, na.rm = TRUE),
-    
-    Motivacion =
-      mean(Motivacion_Percibida_Encuesta, na.rm = TRUE),
-    
-    Dedicacion_Rendimiento =
-      mean(Dedicacion_Rendimiento_Encuesta, na.rm = TRUE),
-    
-    .groups = "drop"
-  )
-
-# Datos relacionados a los estudiantes
-variables_estudiante <- tabla_completa_2 |>
-  dplyr::group_by(ID) |>
-  dplyr::summarise(
-    Carrera = dplyr::first(Carrera),
-    Nivel = dplyr::first(Nivel),
-    
-    Semestre_Abrumador =
-      dplyr::first(Semestre_Abrumador),
-    
-    Tiempo_Insuficiente =
-      dplyr::first(Tiempo_Insuficiente),
-    
-    Estres_percibido =
-      dplyr::first(Estres_percibido),
-    
-    Factor_Salud =
-      dplyr::first(Factor_Salud),
-    
-    Factor_Responsabilidad =
-      dplyr::first(Factor_Responsabilidad),
-    
-    Factor_Viaje =
-      dplyr::first(Factor_Viaje),
-    
-    Factor_Financiamiento =
-      dplyr::first(Factor_Financiamiento),
-    
-    Factor_Establecimiento_Escolar =
-      dplyr::first(Factor_Establecimiento_Escolar),
-    
-    .groups = "drop"
-  )
-
-# Unificación de los datos
-caracteristicas_estudiantes <- variables_asignatura |>
-  dplyr::left_join(
-    variables_estudiante,
-    by = "ID"
-  )
-
-#'*Asociarlas a los clusters*
-
-#Encuesta
-datos_cluster_encuesta_caracteristicas <- cluster_encuesta |>
-  dplyr::select(ID, Cluster) |>
-  dplyr::left_join(
-    caracteristicas_estudiantes,
-    by = "ID"
-  )
-
-#Bitácora
-
-
-#' *Resumen de las caracterizaciones de los cluster*
-
-# Resumen de la encuesta
-resumen_caracteristicas_encuesta <-
-  datos_cluster_encuesta_caracteristicas |>
-  dplyr::group_by(Cluster) |>
-  dplyr::summarise(
-    Nota = 
-      mean(Nota, na.rm = TRUE),
-    Carga_Percibida = 
-      mean(Carga_Percibida, na.rm = TRUE),
-    Dificultad = 
-      mean(Dificultad, na.rm = TRUE),
-    Importancia = 
-      mean(Importancia, na.rm = TRUE),
-    Motivacion = 
-      mean(Motivacion, na.rm = TRUE),
-    Dedicacion_Rendimiento = 
-      mean(Dedicacion_Rendimiento, na.rm = TRUE),
-    Estres_percibido = 
-      mean(Estres_percibido, na.rm = TRUE),
-    Tiempo_Insuficiente =
-      mean(Tiempo_Insuficiente, na.rm = TRUE),
-    Semestre_Abrumador =
-      mean(Semestre_Abrumador, na.rm = TRUE),
-    .groups = "drop"
-  )
-
-# Resumen de la bitacora
-
-
-#' *Pruebas utilizando Wilcox-Test*
-
-# Pruebas de los datos ordinales
-variables_comparar <- c(
-  "Nota",
-  "Carga_Percibida",
-  "Dificultad",
-  "Importancia",
-  "Motivacion",
-  "Dedicacion_Rendimiento",
-  "Estres_percibido",
-  "Tiempo_Insuficiente",
-  "Semestre_Abrumador"
-)
-
-pruebas_cluster <- function(datos, variables) {
-  
-  resultados <- lapply(
-    variables,
-    function(variable) {
-      
-      formula <- as.formula(
-        paste(variable, "~ Cluster")
-      )
-      
-      prueba <- wilcox.test(
-        formula,
-        data = datos,
-        exact = FALSE
-      )
-      
-      data.frame(
-        Variable = variable,
-        W = unname(prueba$statistic),
-        P_value = prueba$p.value
-      )
-    }
-  )
-  
-  dplyr::bind_rows(resultados)
-}
-
-# Comprobando en la encuesta
-pruebas_encuesta <- pruebas_cluster(
-  datos_cluster_encuesta_caracteristicas,
-  variables_comparar
-)
-
-
-
-#Agregar P-Ajustado
-# Encuesta
-pruebas_encuesta <- pruebas_encuesta |>
-  dplyr::mutate(
-    P_ajustado = p.adjust(
-      P_value,
-      method = "BH"
-    )
-  )
-
-
-
-pruebas_encuesta
-pruebas_bitacora
-
-
-# Prueba de los datos categoricos
-set.seed(10403)
-
-variables_categoricas <- c(
-  "Factor_Salud",
-  "Factor_Responsabilidad",
-  "Factor_Viaje",
-  "Factor_Financiamiento",
-  "Factor_Establecimiento_Escolar",
-  "Carrera",
-  "Nivel"
-)
-
-pruebas_categoricas_cluster <- function(datos, variables) {
-  
-  resultados <- lapply(
-    variables,
-    function(variable) {
-      
-      tabla <- table(
-        datos[[variable]],
-        datos$Cluster
-      )
-      
-      prueba <- fisher.test(
-        tabla,
-        simulate.p.value = TRUE,
-        B = 10000
-      )
-      
-      data.frame(
-        Variable = variable,
-        P_value = prueba$p.value
-      )
-    }
-  )
-  
-  dplyr::bind_rows(resultados) |>
-    dplyr::mutate(
-      P_ajustado = p.adjust(
-        P_value,
-        method = "BH"
-      )
-    )
-}
-
-# Encuesta
-categoricas_encuesta <- pruebas_categoricas_cluster(
-  datos_cluster_encuesta_caracteristicas,
-  variables_categoricas
-)
-
-
-
-categoricas_encuesta
-categoricas_bitacora
-
-
-#' *Distribución de la carrera y niveles*
-
-# Distrubución de las carreras de los estudiantes
-# Encuesta
-tabla_carrera_encuesta <- table(
-  datos_cluster_encuesta_caracteristicas$Carrera,
-  datos_cluster_encuesta_caracteristicas$Cluster
-)
-
-
-# Distribución de los niveles de los estudiantes
-# Encuesta
-tabla_nivel_encuesta <- table(
-  datos_cluster_encuesta_caracteristicas$Nivel,
-  datos_cluster_encuesta_caracteristicas$Cluster
-)
-
-
-tabla_carrera_encuesta
-tabla_carrera_bitacora
-tabla_nivel_encuesta
-tabla_nivel_bitacora
-
-
-# Distribución dentro de cada carrera
-dist_carrera_encuesta <- prop.table(
-  tabla_carrera_encuesta,
-  margin = 1
-)
-
-
-
-dist_nivel_encuesta <- prop.table(
-  tabla_nivel_encuesta,
-  margin = 1
-)
-
-
-
-dist_carrera_encuesta
-dist_carrera_bitacora
-dist_nivel_encuesta
-dist_nivel_bitacora
-
-#' *Relación Carrera-Nivel de las cargas*
-
-# Distribución relación carrera-nivel de Encuesta
-carr_niv_encuesta <- table(
-  datos_cluster_encuesta_caracteristicas$Carrera,
-  datos_cluster_encuesta_caracteristicas$Nivel
-)
-
-car_niv_dist_encuesta <- prop.table(
-  table(
-    datos_cluster_encuesta_caracteristicas$Carrera,
-    datos_cluster_encuesta_caracteristicas$Nivel
-  ),
-  margin = 1
-)
-
-# Distribución relación carrera-nivel de Bitácora
-
-
-carr_niv_encuesta
-car_niv_dist_encuesta
-carr_niv_bitacora
-car_niv_dist_bitacora
-
-
-#' *V de Cramér*
-
-# Debido a que carrera ing ejec en minas no se encuentran
-
-v_cramer_car_encuesta <- CramerV(tabla_carrera_encuesta)
-
-v_cramer_niv_encuesta <- CramerV(tabla_nivel_encuesta)
-
-
-v_cramer_car_encuesta
-v_cramer_car_bitacora
-v_cramer_niv_encuesta
-v_cramer_niv_bitacora
-
-# Cuantificar la relación
-tabla_carrera_nivel_encuesta <- table(
-  factor(datos_cluster_encuesta_caracteristicas$Carrera),
-  factor(datos_cluster_encuesta_caracteristicas$Nivel)
-)
-
-
-
-
-v_cramer_car_niv_encuesta <- CramerV(tabla_carrera_nivel_encuesta)
-
-
-v_cramer_car_niv_encuesta
-v_cramer_car_niv_bitacora
-
-#' *Tamaño de los efectos*
-
-efectos_cluster <- function(datos, variables) {
-  
-  resultados <- lapply(
-    variables,
-    function(variable) {
-      
-      formula <- as.formula(
-        paste(variable, "~ Cluster")
-      )
-      
-      efecto <- effectsize::rank_biserial(
-        formula,
-        data = datos
-      )
-      
-      data.frame(
-        Variable = variable,
-        Efecto = efecto$r_rank_biserial,
-        IC_Inferior = efecto$CI_low,
-        IC_Superior = efecto$CI_high
-      )
-    }
-  )
-  
-  dplyr::bind_rows(resultados)
-}
-
-efectos_encuesta <- efectos_cluster(
-  datos_cluster_encuesta_caracteristicas,
-  variables_comparar
-)
-
-
-
-efectos_encuesta
-efectos_bitacora
-
-# Revisar si los estudiante de diferentes cluster, 
-# estan expuesto a asignaturas diferentes y se esas presentan discrepancias mayores
-
-detalle_cluster_encuesta <- tabla_completa_2 |>
-  dplyr::select(
-    ID,
-    Carrera,
-    Nivel,
-    Asignatura,
-    Dif_Encuesta
-  ) |>
-  dplyr::left_join(
-    cluster_encuesta |>
-      dplyr::select(ID, Cluster_2),
-    by = "ID"
-  ) |>
-  dplyr::rename(
-    Cluster = Cluster_2
-  ) |>
-  dplyr::filter(
-    !is.na(Dif_Encuesta),
-    !is.na(Cluster)
-  )
-
-
-
-# Que Asignaturas pertenecen a cada cluster
-
-asignaturas_cluster_encuesta <- detalle_cluster_encuesta |>
-  dplyr::count(
-    Asignatura,
-    Cluster,
-    name = "N"
-  ) |>
-  tidyr::pivot_wider(
-    names_from = Cluster,
-    values_from = N,
-    values_fill = 0,
-    names_prefix = "Cluster_"
-  )
-
-
-
-asignaturas_cluster_encuesta
-asignaturas_cluster_bitacora
-
-# Resumen de cada asignatura en los cluster y su discrepancia en cada una de las bases de datos
-resumen_asignaturas_encuesta <- detalle_cluster_encuesta |>
-  dplyr::group_by(
-    Asignatura,
-    Cluster
-  ) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    Media_Dif = mean(
-      Dif_Encuesta,
-      na.rm = TRUE
-    ),
-    Mediana_Dif = median(
-      Dif_Encuesta,
-      na.rm = TRUE
-    ),
-    SD_Dif = sd(
-      Dif_Encuesta,
-      na.rm = TRUE
-    ),
-    .groups = "drop"
-  ) |>
-  dplyr::arrange(
-    dplyr::desc(abs(Media_Dif))
-  )
-
-
-
-print(
-  resumen_asignaturas_encuesta,
-  n = Inf
-)
-
-print(
-  resumen_asignaturas_bitacora,
-  n = Inf
-)
-
-
-# Revisar sin separa los cluster
-
-
-print(
-  resumen_general_asignaturas_encuesta,
-  n = Inf
-)
-
-print(
-  resumen_general_asignaturas_bitacora,
-  n = Inf
-)
-
-# Se muestra que hay una señar que no puede indicar que la asignatura tiene algo que ver
-
-asignatura_cluster_encuesta <- detalle_cluster_encuesta |>
-  dplyr::group_by(Asignatura, Cluster) |>
-  dplyr::summarise(
-    N = dplyr::n_distinct(ID),
-    Media_Dif = mean(Dif_Encuesta, na.rm = TRUE),
-    Mediana_Dif = median(Dif_Encuesta, na.rm = TRUE),
-    SD_Dif = sd(Dif_Encuesta, na.rm = TRUE),
-    .groups = "drop"
-  ) |>
-  dplyr::arrange(
-    Asignatura,
-    Cluster
-  )
-
-proporcion_asignatura_cluster <- detalle_cluster_encuesta |>
-  dplyr::distinct(
-    ID,
-    Asignatura,
-    Cluster
-  ) |>
-  dplyr::count(
-    Asignatura,
-    Cluster,
-    name = "N"
-  ) |>
-  dplyr::group_by(Asignatura) |>
-  dplyr::mutate(
-    Total = sum(N),
-    Proporcion = N / Total
-  ) |>
-  dplyr::ungroup() |>
-  dplyr::arrange(
-    dplyr::desc(Total),
-    Asignatura,
-    Cluster
-  )
-
-
-
-#Primera de la seccion
-print(asignatura_cluster_encuesta, n = Inf)
-
-print(asignatura_cluster_bitacora, n = Inf)
-
-#Segunda de la seccion
-print(proporcion_asignatura_cluster, n = Inf)
-
-
-#' *Concentración encuesta*
-concentracion_estudiante <- detalle_cluster_encuesta |>
-  dplyr::group_by(ID, Cluster) |>
-  dplyr::summarise(
-    
-    N_Asignaturas = dplyr::n(),
-    
-    Media_Dif = mean(Dif_Encuesta,na.rm = TRUE),
-    
-    SD_Dif = sd( Dif_Encuesta, na.rm = TRUE),
-    
-    Max_Dif = max( Dif_Encuesta, na.rm = TRUE),
-    
-    Min_Dif = min( Dif_Encuesta, na.rm = TRUE),
-    
-    # Mayor discrepancia absoluta
-    Max_Absoluta = max( abs(Dif_Encuesta), na.rm = TRUE),
-    
-    # Promedio de discrepancia absoluta
-    Media_Absoluta = mean( abs(Dif_Encuesta), na.rm = TRUE),
-    
-    # Proporción de asignaturas sobre SCT
-    Prop_Positivas = mean( Dif_Encuesta > 0, na.rm = TRUE),
-    
-    .groups = "drop"
-  )
-
-resumen_concentracion_encuesta <- concentracion_estudiante |>
-  dplyr::group_by(Cluster) |>
-  dplyr::summarise(
-    N = dplyr::n(),
-    
-    Media_Max_Absoluta =
-      mean(Max_Absoluta, na.rm = TRUE),
-    
-    Mediana_Max_Absoluta =
-      median(Max_Absoluta, na.rm = TRUE),
-    
-    Media_Absoluta =
-      mean(Media_Absoluta, na.rm = TRUE),
-    
-    Media_SD =
-      mean(SD_Dif, na.rm = TRUE),
-    
-    Media_Prop_Positivas =
-      mean(Prop_Positivas, na.rm = TRUE),
-    
-    .groups = "drop"
-  )
-
-
-
-resumen_concentracion_encuesta
-resumen_concentracion_bitacora
-
-
-
-# Asignatura extrema
-
-
-
-print(asignatura_extrema, n = Inf)
-
-
-
-print(asignaturas_extremas_cluster, n = Inf)
-
-
-pam_encuesta <- pam(
-  datos_cluster_encuesta,
-  k = 4
-)
-
-cluster_encuesta$Cluster <- 
-  factor(pam_encuesta$clustering)
-
-pam_bitacora <- pam(
-  datos_cluster_bitacora,
-  k = 2
-)
-
-cluster_bitacora$Cluster <-
-  factor(pam_bitacora$clustering)
-
-tabla_dist_encuesta_4 <- table(cluster_encuesta$Cluster)
-# 1  2  3  4 
-#18 12 13  4 
-
-tabla_dist_bitacora <- table(cluster_bitacora$Cluster)
-# 1  2 
-#21 16
-
-# Grafica de silueta
-
-#Encuesta
-sil_encuesta <- silhouette(
-  pam_encuesta$clustering,
-  dist(datos_cluster_encuesta))
-summary(sil_encuesta)
-
-
-
-#Bitácora
-sil_bitacora <- silhouette(
-  pam_bitacora$clustering,
-  dist(datos_cluster_bitacora))
-summary(sil_bitacora)
-
-plot(
-  sil_bitacora,
-  main = "Silueta - Bitácora"
-)
-
-#' *Gráfico de Discrepancia de la Encuesta*
-
-# Encuesta K = 4
-graf_dis_encuesta_4 <- ggplot(
-  cluster_encuesta,
-  aes(
-    x = Dif_Encuesta_Media,
-    y = Dif_Encuesta_SD,
-    color = Cluster
-  )
-) +
-  geom_point(
-    size = 3,
-    alpha = 0.8
-  ) +
-  labs(
-    title = "Clusters de discrepancia de la encuesta (K = 4)",
-    x = "Discrepancia media (horas/semana)",
-    y = "Variabilidad de la discrepancia"
-  ) +
-  theme_minimal()
-
-# Bitácora K = 2
-graf_dis_bitacora <- ggplot(
-  cluster_bitacora,
-  aes(
-    x = Dif_Bitacora_Media,
-    y = Dif_Bitacora_SD,
-    color = Cluster
-  )
-) +
-  geom_point(
-    size = 3,
-    alpha = 0.8
-  ) +
-  labs(
-    title = "Clusters de discrepancia de la bitacora",
-    x = "Discrepancia media (horas/semana)",
-    y = "Variabilidad de la discrepancia"
-  ) +
-  theme_minimal()
-
-graf_dis_encuesta_4
-graf_dis_bitacora
-
-# Verificación de los datos de la Bitacora
-
-set.seed(10403)
-
-cluster_bitacora |>
-  dplyr::arrange(
-    dplyr::desc(Dif_Bitacora_SD)
-  ) |>
-  dplyr::select(
-    ID,
-    Dif_Bitacora_Media,
-    Dif_Bitacora_SD,
-    Cluster
-  ) |>
-  head(10)
-
-# Encuesta K = 2
-
-pam_encuesta_2 <- pam(
-  datos_cluster_encuesta,
-  k = 2
-)
-
-cluster_encuesta$Cluster_2 <-
-  factor(pam_encuesta_2$clustering)
-
-tabla_dist_encuesta_2 <- table(cluster_encuesta$Cluster_2)
-
-graf_dis_encuesta <- ggplot(
-  cluster_encuesta,
-  aes(
-    x = Dif_Encuesta_Media,
-    y = Dif_Encuesta_SD,
-    color = Cluster_2
-  )
-) +
-  geom_point(
-    size = 3,
-    alpha = 0.8
-  ) +
-  labs(
-    title = "Clusters de discrepancia de la encuesta (K = 2)",
-    x = "Discrepancia media (horas/semana)",
-    y = "Variabilidad de la discrepancia"
-  ) +
-  theme_minimal()
-
-#' *Caso curioso*
-# Los casos de estos estudiantes, nos muestra que ellos declararon mucho más de lo que es estimado
-# Especifico teoría de computación que entrega valores muchos más altos que los demás
-# muestra valores altos +18.3, +21, +19.3 y +36.7 en distintos estudiantes.
-
-cluster_caso_curioso <- tabla_completa_2 |>
-  dplyr::filter(
-    ID %in% c(
-      "ICIEC1137",
-      "ICIEC1113",
-      "ICIEC1125",
-      "ICIEC1131",
-      "ICBBI1129"
-    )
-  ) |>
-  dplyr::select(
-    ID,
-    Asignatura,
-    Carga_academica_efectiva,
-    Carga_Declarada_Bitacora,
-    Dif_Bitacora
-  ) |>
-  dplyr::arrange(ID, dplyr::desc(Dif_Bitacora))
-
-
-#' *Cluster Finales de Encuesta y Bitacora*
-
-set.seed(10403)
-
-# Encuesta k = 2
-# Muestra mejores resultados y tiene mejor distribución que el de K = 4
-
-pam_encuesta <- cluster::pam(
-  datos_cluster_encuesta,
-  k = 2
-)
-
-cluster_encuesta$Cluster <-
-  factor(pam_encuesta$clustering)
-
-# Bitácora K = 2
-# Nos da los mejores resultados en comparación de los demás valores
-
-
-# Silueta
-# Silueta del encuesta
-sil_encuesta <- cluster::silhouette(
-  pam_encuesta$clustering,
-  dist(datos_cluster_encuesta)
-)
-
-# Silueta del bitacora
-
-
-
-
-
-#' *Dif_Encuesta*
-
-seleccion_modelo(Com_Mod_Diff_Dif_Encuesta , "ranger")
-seleccion_modelo(Com_Mod_Diff_Dif_Encuesta , "rf")
-seleccion_modelo(Com_Mod_Diff_Dif_Encuesta , "pls")
-seleccion_modelo(Com_Mod_Diff_Dif_Encuesta , "glmnet")
-seleccion_modelo(Com_Mod_Diff_Dif_Encuesta , "gbm")
-
-#Nos queda que la mejor entre las 5 es ranger, debido a que son mayoritariamente similares y la que destaca es ranger
-
-#' *Dif_Bitacora*
-
-seleccion_modelo(Com_Mod_Diff_Dif_Bitacora , "ranger")
-seleccion_modelo(Com_Mod_Diff_Dif_Bitacora , "rf")
-seleccion_modelo(Com_Mod_Diff_Dif_Bitacora , "glmnet")
-seleccion_modelo(Com_Mod_Diff_Dif_Bitacora , "svmRadial")
-seleccion_modelo(Com_Mod_Diff_Dif_Bitacora , "pls")
-
-
-#' #' *Comparación entre los modelos*
-#' Comparacion_Encuesta <- resamples(
-#'   list(
-#'     lm        = comparacion_Dif_Encuesta$lm$algoritmo,
-#'     glmnet    = comparacion_Dif_Encuesta$glmnet$algoritmo,
-#'     rpart     = comparacion_Dif_Encuesta$rpart$algoritmo,
-#'     rf        = comparacion_Dif_Encuesta$rf$algoritmo,
-#'     svmRadial = comparacion_Dif_Encuesta$svmRadial$algoritmo,
-#'     ridge     = comparacion_Dif_Encuesta$ridge$algoritmo,
-#'     pls       = comparacion_Dif_Encuesta$pls$algoritmo,
-#'     pcr       = comparacion_Dif_Encuesta$pcr$algoritmo,
-#'     knn       = comparacion_Dif_Encuesta$knn$algoritmo,
-#'     ranger    = comparacion_Dif_Encuesta$ranger$algoritmo,
-#'     gbm       = comparacion_Dif_Encuesta$gbm$algoritmo,
-#'     cubist    = comparacion_Dif_Encuesta$cubist$algoritmo,
-#'     earth     = comparacion_Dif_Encuesta$earth$algoritmo
-#'   )
-#' )
-#' 
-#' Comparacion_Bitacora <- resamples(
-#'   list(
-#'     lm        = comparacion_Dif_Bitacora$lm$algoritmo,
-#'     glmnet    = comparacion_Dif_Bitacora$glmnet$algoritmo,
-#'     rpart     = comparacion_Dif_Bitacora$rpart$algoritmo,
-#'     rf        = comparacion_Dif_Bitacora$rf$algoritmo,
-#'     svmRadial = comparacion_Dif_Bitacora$svmRadial$algoritmo,
-#'     ridge     = comparacion_Dif_Bitacora$ridge$algoritmo,
-#'     pls       = comparacion_Dif_Bitacora$pls$algoritmo,
-#'     pcr       = comparacion_Dif_Bitacora$pcr$algoritmo,
-#'     knn       = comparacion_Dif_Bitacora$knn$algoritmo,
-#'     ranger    = comparacion_Dif_Bitacora$ranger$algoritmo,
-#'     gbm       = comparacion_Dif_Bitacora$gbm$algoritmo,
-#'     cubist    = comparacion_Dif_Bitacora$cubist$algoritmo,
-#'     earth     = comparacion_Dif_Bitacora$earth$algoritmo
-#'   )
-#' )
-#' 
-#' dis_E_RMSE <- bwplot(
-#'   Comparacion_Encuesta,
-#'   metric = "RMSE"
-#' )
-#' 
-#' dis_E_R2 <- bwplot(
-#'   Comparacion_Encuesta,
-#'   metric = "Rsquared"
-#' )
-#' 
-#' dis_B_RMSE <- bwplot(
-#'   Comparacion_Bitacora,
-#'   metric = "RMSE"
-#' )
-#' 
-#' dis_B_R2 <- bwplot(
-#'   Comparacion_Bitacora,
-#'   metric = "Rsquared"
-#' )
-
-# # Antiguo
-# control <- entrenar_modelo(modelo_Dif_Encuesta)
-# comparacion_Dif_Encuesta <- c(
-#   list(baseline = baseline_modelo(modelo_Dif_Encuesta, "Dif_Encuesta")),
-#   setNames(lapply(metodos, \(x) evaluar_modelo(modelo_Dif_Encuesta, "Dif_Encuesta", x, control)), metodos))
-# 
-# Com_Tab_Dif_Encuesta <- do.call(
-#   rbind,
-#   lapply(comparacion_Dif_Encuesta, \(x) x$metricas))
-# 
-# rownames(Com_Tab_Dif_Encuesta) <- NULL
-# 
-# top_modelos <- Com_Tab_Dif_Encuesta |>
-#   dplyr::arrange(RMSE) |>
-#   dplyr::slice(1:5)
-# 
-# modelos <- Filter(
-#   \(x) !is.null(x$algoritmo),
-#   comparacion_Dif_Encuesta[-1])
-# 
-# modelos_train <- setNames(
-#   lapply(modelos, \(x) x$algoritmo),
-#   sapply(modelos, \(x) x$metodo))
-# 
-# Com_Mod_Dif_Encuesta <- resamples(modelos_train)
-# summary(Com_Mod_Dif_Encuesta)
-# bwplot(Com_Mod_Dif_Encuesta)
-# 
-# modelos_top <- modelos_train[top_modelos[["Metodo"]]]
-# Com_Mod_Top_Dif_Encuesta <- resamples(modelos_top)
-# Com_Mod_Diff_Dif_Encuesta <- diff(Com_Mod_Top_Dif_Encuesta)
-# summary(Com_Mod_Diff_Dif_Encuesta)
-
-
-
-#' #' *Modelamiento Dif_Bitacora*
-#' control <- entrenar_modelo(modelo_Dif_Bitacora)
-#' comparacion_Dif_Bitacora <- c(
-#'   list(baseline = baseline_modelo(modelo_Dif_Bitacora, "Dif_Bitacora")),
-#'   setNames(lapply(metodos, \(x) evaluar_modelo(modelo_Dif_Bitacora, "Dif_Bitacora", x, control)), metodos))
-#' 
-#' Com_Tab_Dif_Bitacora <- do.call(
-#'   rbind,
-#'   lapply(comparacion_Dif_Bitacora, \(x) x$metricas))
-#' 
-#' rownames(Com_Tab_Dif_Bitacora) <- NULL
-#' 
-#' top_modelos <- Com_Tab_Dif_Bitacora |>
-#'   dplyr::arrange(RMSE) |>
-#'   dplyr::slice(1:5)
-#' 
-#' modelos <- Filter(
-#'   \(x) !is.null(x$algoritmo),
-#'   comparacion_Dif_Bitacora[-1])
-#' 
-#' modelos_train <- setNames(
-#'   lapply(modelos, \(x) x$algoritmo),
-#'   sapply(modelos, \(x) x$metodo))
-#' 
-#' Com_Mod_Dif_Bitacora <- resamples(modelos_train)
-#' summary(Com_Mod_Dif_Bitacora)
-#' bwplot(Com_Mod_Dif_Bitacora)
-#' 
-#' modelos_top <- modelos_train[top_modelos[["Metodo"]]]
-#' Com_Mod_Top_Dif_Bitacora <- resamples(modelos_top)
-#' Com_Mod_Diff_Dif_Bitacora <- diff(Com_Mod_Top_Dif_Bitacora)
-#' summary(Com_Mod_Diff_Dif_Bitacora)
-
-# modelo_Dif_Encuesta <- tabla_Dif %>%
-#   select(!c( "Carga_academica_efectiva", "Carga_Declarada_Encuesta", "Carga_Declarada_Bitacora", "Carga_Percibida_Encuesta", "Dif_Bitacora" )) |>
-#   filter(!is.na(Dif_Encuesta))
-# 
-# modelo_Dif_Bitacora <- tabla_Dif |>
-#   select(!c( "Carga_academica_efectiva", "Carga_Declarada_Encuesta", "Carga_Declarada_Bitacora", "Carga_Percibida_Encuesta", "Dif_Encuesta" )) |>
-#   filter(!is.na(Dif_Bitacora))
-
-# baseline_modelo <- function(datos, objetivos){
-#   datos <- na.omit(datos)
-#   
-#   y <- datos[[objetivos]]
-#   
-#   pred <- rep(mean(y), length(y))
-#   
-#   rmse <- sqrt(mean((y - pred)^2))
-#   mae <- mean(abs(y - pred))
-#   list(
-#     metodo = "Baseline (Media)",
-#     algoritmo = NULL,
-#     datos = datos,
-#     objetivo = objetivos,
-#     metricas = data.frame(
-#       Metodo = "Baseline (Media)",
-#       RMSE = rmse,
-#       RMSE_SD = NA,
-#       
-#       MAE = mae,
-#       MAE_SD = NA,
-#       
-#       R2 = 0,
-#       R2_SD = NA
-#     )
-#   )
-# }
-
-# evaluar_modelo <- function(datos, objetivos, metodo, control){
-#   
-#   datos <- na.omit(datos)
-#   datos_modelo <- datos |>
-#     dplyr::select(-ID)
-# 
-#   if(metodo %in% modelos_escalados){
-#     modelo <- tryCatch(
-#       train(
-#         as.formula(paste(objetivos, "~ .")),
-#         data = datos_modelo,
-#         method = metodo,
-#         trControl = control,
-#         metric = "RMSE",
-#         preProcess = c("nzv","center","scale")
-#       ), 
-#       
-#       error = function(e) {
-#         message("Error en ", metodo)
-#         message(e$message)
-#         
-#         message("Método: ", metodo)
-#         message(conditionMessage(e))
-#         traceback()
-#         
-#         return(NULL)
-#       }
-#     )
-#   }else{
-#     modelo <- tryCatch(
-#       train(
-#         as.formula(paste(objetivos, "~ .")),
-#         data = datos_modelo,
-#         method = metodo,
-#         trControl = control,
-#         metric = "RMSE",
-#         preProcess = c("nzv")
-#       ), 
-#       
-#       error = function(e){
-#         message("Error en ", metodo)
-#         message(e$message)
-#         message(conditionMessage(e))
-#         return(NULL)
-#       }
-#     )
-#   }
-#   
-#   if(is.null(modelo)){
-#     return(
-#       list(
-#         metodo = metodo,
-#         algoritmo = modelo,
-#         datos = datos_modelo,
-#         objetivo = objetivos,
-#         metricas = data.frame(
-#           Metodo = metodo,
-#           RMSE = NA,
-#           RMSE_SD = NA,
-#           
-#           MAE = NA,
-#           MAE_SD = NA,
-#           
-#           R2 = NA,
-#           R2_SD = NA
-#         )
-#       )
-#     )
-#   }
-#   
-#   list(
-#     # Cual es el metodo que se utilizo
-#     metodo = metodo,
-#     # Cual fue el entrenamiento
-#     algoritmo = modelo,
-#     # Los datos utilizados
-#     datos = datos_modelo,
-#     # Cual es el objetivo que se esta estudiando
-#     objetivo = objetivos,
-#     # Tabla con las metricas a comparar
-#     metricas = data.frame(
-#       Metodo = metodo,
-#       RMSE = mean(modelo$resample$RMSE, na.rm = TRUE),
-#       RMSE_SD = sd(modelo$resample$RMSE, na.rm = TRUE),
-#   
-#       MAE = mean(modelo$resample$MAE, na.rm = TRUE),
-#       MAE_SD = sd(modelo$resample$MAE, na.rm = TRUE),
-#       
-#       R2 = mean(modelo$resample$R2_SSE, na.rm = TRUE),
-#       R2_SD = sd(modelo$resample$R2_SSE,na.rm = TRUE)
-#     )
-#   )
-# }
-
-
-# tabla_medias <- data.frame(
-#   Medición = c("Carga académica estimada mediante SCT.", 
-#                "Carga académica declarada encuesta", 
-#                "Carga académica declarada bitacora"),
-#   Media = c(mean(tabla_descriptiva$Carga_academica_efectiva, na.rm = TRUE),
-#             mean(tabla_descriptiva$Carga_Declarada_Encuesta, na.rm = TRUE),
-#             mean(tabla_descriptiva$Carga_Declarada_Bitacora, na.rm = TRUE)),
-#   
-#   SD = c(sd(tabla_descriptiva$Carga_academica_efectiva, na.rm = TRUE),
-#          sd(tabla_descriptiva$Carga_Declarada_Encuesta, na.rm = TRUE),
-#          sd(tabla_descriptiva$Carga_Declarada_Bitacora, na.rm = TRUE)),
-#   
-#   Mediana = c(median(tabla_descriptiva$Carga_academica_efectiva, na.rm = TRUE),
-#               median(tabla_descriptiva$Carga_Declarada_Encuesta, na.rm = TRUE),
-#               median(tabla_descriptiva$Carga_Declarada_Bitacora, na.rm = TRUE))
-# )
-
-
-# cambio_nombres <- c(
-#   "Ca.efectiva",
-#   "Ca.Declarada-E",
-#   "Ca.Declarada-B",
-#   "Ca.Percibida"
-#   )
-# 
-# colnames(correlación_1) <- cambio_nombres
-# rownames(correlación_1) <- cambio_nombres
-# 
-# colnames(correlación_2) <- cambio_nombres
-# rownames(correlación_2) <- cambio_nombres
-# 
-# colnames(correlación_3) <- cambio_nombres
-# rownames(correlación_3) <- cambio_nombres
-# 
-# 
-# # modelo para spearman
-# 
-# corrplot(
-#   correlación_1,
-#   method = "color",
-#   type = "upper",
-#   title = "Matriz Correlación Spearman",
-#   tl.cex = 0.9,
-#   outline = TRUE,
-#   # diag = FALSE,
-#   tl.srt = 45,
-#   tl.offset = 0.9,
-#   tl.pos = "lt",
-#   tl.col = "Black",
-#   mar = c(1,1,2.5,1)
-# )
-# 
-# # Modelo para pearson
-# 
-# corrplot(
-#   correlación_2,
-#   method = "color",
-#   type = "upper",
-#   title = "Matriz Correlación pearson",
-#   tl.cex = 0.9,
-#   outline = TRUE,
-#   diag = FALSE,
-#   tl.srt = 45,
-#   tl.offset = 0.9,
-#   tl.pos = "lt",
-#   tl.col = "Black",
-#   mar = c(1,1,2.5,1)
-# )
-# 
-# # modelo de kendall
-# 
-# corrplot(
-#   correlación_3,
-#   method = "color",
-#   type = "upper",
-#   title = "Matriz Correlación kendall",
-#   tl.cex = 0.9,
-#   outline = TRUE,
-#   diag = FALSE,
-#   tl.srt = 45,
-#   tl.offset = 0.9,
-#   tl.pos = "lt",
-#   tl.col = "Black",
-#   mar = c(1,1,2.5,1)
-# )
-
-
-#Coeficientes "Antiguos"
-# variables <- tabla_descriptiva[
-#   c(
-#     "Carga_academica_efectiva",
-#     "Carga_Declarada_Encuesta",
-#     "Carga_Declarada_Bitacora",
-#     "Carga_Percibida_Encuesta"
-#   )
-# ]
-# 
-# variables_carreras <- split(tabla_descriptiva, tabla_descriptiva$Carrera)
-# 
-# for (n in names(variables_carreras)) {
-#   variables_carreras[[n]] <- variables_carreras[[n]][c(
-#     "Carga_academica_efectiva",
-#     "Carga_Declarada_Encuesta",
-#     "Carga_Declarada_Bitacora",
-#     "Carga_Percibida_Encuesta"
-#   )]
-# }
-# 
-# #Con spearman
-# correlación_1 <- cor(
-#   variables,
-#   method = "spearman",
-#   use = "pairwise.complete.obs"
-# )
-# 
-# #Con pearson
-# correlación_2 <- cor(
-#   variables,
-#   method = "pearson",
-#   use = "pairwise.complete.obs"
-# )
-# #Con Kendall
-# correlación_3 <- cor(
-#   variables,
-#   method = "kendall",
-#   use = "pairwise.complete.obs"
-# )
-# 
-# cambio_nombres <- c(
-#   "Ca.efectiva",
-#   "Ca.Declarada-E",
-#   "Ca.Declarada-B",
-#   "Ca.Percibida"
-# )
-# 
-# matrices_carreras <- lapply(variables_carreras, function(df){
-# 
-#   colnames(df) <- cambio_nombres
-#   list(
-#     pearson = cor(
-#       df,
-#       method = "pearson",
-#       use = "pairwise.complete.obs"
-#     ),
-#     spearman = cor(
-#       df,
-#       method = "spearman",
-#       use = "pairwise.complete.obs"
-#     ),
-#     kendall = cor(
-#       df,
-#       method = "kendall",
-#       use = "pairwise.complete.obs"
-#     )
-#   )
-#   }
-# )
-
-
-# #'* Nota *
-#  
-# Nota_Lm <- explicar_modelo(comparacion_Nota$lm)
-# Nota_Gbm <- explicar_modelo(comparacion_Nota$gbm)
-# 
-# #'* Efectiva *
-# 
-# Efectiva_lm <- explicar_modelo(comparacion_Efectiva$lm)
-# Efectiva_pcr <- explicar_modelo(comparacion_Efectiva$pcr)
-# Efectiva_pls <- explicar_modelo(comparacion_Efectiva$pls)
-# 
-# #'* Declarada Encuesta*
-# 
-# DeclaradaE_lm <- explicar_modelo(comparacion_Declarada_E$lm)
-# DeclaradaE_knn <- explicar_modelo(comparacion_Declarada_E$knn)
-# 
-# #'* Declarada Bitácora*
-# 
-# DeclaradaB_lm <- explicar_modelo(comparacion_Declarada_B$lm)
-# DeclaradaB_svmR <- explicar_modelo(comparacion_Declarada_B$svmRadial)
-# 
-# #'* Percibida*
-# 
-# Percibida_lm <- explicar_modelo(comparacion_Percibida$lm)
-
-#Como el anterior, las tres son similares estadisticamente pero solo quedando que resalta la Ranger
-
-#'   *Notas*
-#   Selección de RMSE por el valor menor
-#   Este fue para Nota Ridge
-#    Se empezara con el la comparación
-
-#  seleccion_modelo(Com_Mod_Diff_Nota, "svmRadial")
-
-#   Tras revisar la primera opcion, nos revela que los modelos elegidos son estadisticamente similares
-#   Aun asi se comprobara con los demas
-
-#  seleccion_modelo(Com_Mod_Diff_Nota, "knn")
-#  seleccion_modelo(Com_Mod_Diff_Nota, "cubist")
-#  seleccion_modelo(Com_Mod_Diff_Nota, "pcr")
-#  seleccion_modelo(Com_Mod_Diff_Nota, "rf")
-
-#   Tras revisar con los demas modelos se puede confirmar que los modelos utilizados son estadisticamente similares
-#   por lo cual el uso de cualquiera es aceptable
-
-#'   *Efectiva*
-
-#   Tras una primera revisada en el Top 5 de RMSE nos que da que el mejor es rf
-#   por lo que hay que comprobar con los demas.
-
-#  seleccion_modelo(Com_Mod_Diff_Efectiva, "rf")
-
-#   Tras la primera prueba nos queda que rf, ranger, gbm y glmnet son estadisticamente similares
-#   pero nos revela que cubist no lo supera
-#   para se comprobara con los demas 
-
-#  seleccion_modelo(Com_Mod_Diff_Efectiva, "ranger")
-#  seleccion_modelo(Com_Mod_Diff_Efectiva, "gbm")
-#  seleccion_modelo(Com_Mod_Diff_Efectiva, "glmnet")
-
-#   Nos muestran que  el unico que no empata estadisticamente con cubist es ranger, los demas toman el mismo resultado
-
-#  seleccion_modelo(Com_Mod_Diff_Efectiva, "cubist")
-
-#   Nos queda que los mejores son ranger y rf para la carga academica efectiva
-
-#'   *Declarada Encuesta*
-#   Tras revisar el Top 5 ordenado por RMSE se nos muestra que el mejor es ridge
-#   por lo que hay que comprobar con los demas.
-
-#  seleccion_modelo(Com_Mod_Diff_Declarada_E, "ridge")
-
-#   Se nos muestra que todos los demas modelos empatan estadisticamente con ridge, aun asi se comprobara con los demas
-
-#  seleccion_modelo(Com_Mod_Diff_Declarada_E, "pls")
-#  seleccion_modelo(Com_Mod_Diff_Declarada_E, "knn")
-#  seleccion_modelo(Com_Mod_Diff_Declarada_E, "glmnet")
-#  seleccion_modelo(Com_Mod_Diff_Declarada_E, "gbm")
-
-#   Se nos muestra que los 5 modelos son estadisticamente similares, por lo que no hay un mejor
-
-#'   *Declarada Bitacora*
-#   Tras revisar el Top 5 ordenado por RMSE se nos muestra que el mejor es rf
-#   por lo que hay que comprobar con los demas.
-
-#  seleccion_modelo(Com_Mod_Diff_Declarada_B, "rf")
-
-#   Se nos muestran que los modelos empatan estadisticamente, por lo que hay que comprobar con los demas
-
-#  seleccion_modelo(Com_Mod_Diff_Declarada_B, "ranger")
-#  seleccion_modelo(Com_Mod_Diff_Declarada_B, "gbm")
-#  seleccion_modelo(Com_Mod_Diff_Declarada_B, "pcr")
-#  seleccion_modelo(Com_Mod_Diff_Declarada_B, "pls ")
-
-#   Se nos muestra que los 5 modelos son estadisticamente similares, por lo que no hay un mejor
-
-#'   *Percibida*
-#   Tras revisar el Top 5 ordenado por RMSE se nos muestra que el mejor es pls
-#   por lo que hay que comprobar con los demas.
-
-#  seleccion_modelo(Com_Mod_Diff_Percibida, "pls")
-
-#   Se nos muestran que los modelos empatan estadisticamente, por lo que hay que comprobar con los demas
-
-#  seleccion_modelo(Com_Mod_Diff_Percibida, "pcr")
-#  seleccion_modelo(Com_Mod_Diff_Percibida, "cubist")
-#  seleccion_modelo(Com_Mod_Diff_Percibida, "glmnet")
-#  seleccion_modelo(Com_Mod_Diff_Percibida, "gbm")
-
-#   Se nos muestra que los 5 modelos son estadisticamente similares, por lo que no hay un mejor
-
-#  En resumen
-#  Nota:        knn, svmRadical y pcr
-#  Efectiva:    ranger y rf
-#  Declarada_E: ridge, pls, knn, glmnet y gbm
-#  Declarada_B: rf, ranger, gbm, pcr y pls
-#  Percibida:   pls, pcr, cubist, glmnet y gbm
-
-#  Curioso que el algoritmo que queremos usar no esta entre los mejores de ninguno
-
-#   #' *Modelamiento NOTAS*
-#   
-#   #Entrenamiento de los modelos
-#   control <- entrenar_modelo(modelo_nota)
-#   comparacion_Nota <- c(
-#     list(
-#       baseline = baseline_modelo(modelo_nota, "Nota")),
-#     setNames(lapply(metodos,\(x) evaluar_modelo(modelo_nota,"Nota",x,control)),metodos))
-#   # Generación de la tabla comparativa
-#   Com_Tab_Nota <- do.call(
-#     rbind, 
-#     lapply(comparacion_Nota, \(x) x$metricas)
-#     )
-#   rownames(Com_Tab_Nota) <- NULL
-#   #- Los mejores 5
-#   top_modelos <- Com_Tab_Nota |>
-#     dplyr::arrange(RMSE) |>
-#     dplyr::slice(1:5)
-#   # Generación de comparación de los modelos
-#   modelos <- Filter(
-#     \(x) !is.null(x$algoritmo),
-#     comparacion_Nota[-1]
-#   )
-#   modelos_train <- setNames(
-#     lapply(modelos, \(x) x$algoritmo),
-#     sapply(modelos, \(x) x$metodo)
-#   )
-#   Com_Mod_Nota <- resamples(modelos_train)
-#   summary(Com_Mod_Nota)
-#   bwplot(Com_Mod_Nota)
-#   #- Los 5 mejores
-#   modelos_top <- modelos_train[top_modelos[["Metodo"]]]
-#   Com_Mod_Top_Nota <- resamples(modelos_top)
-#   Com_Mod_Diff_Nota <- diff(Com_Mod_Top_Nota)
-#   summary(Com_Mod_Diff_Nota)
-#   
-#   
-#   
-#   #' *Modelamiento EFECTIVA*
-#   
-#   #Entrenamiento de los modelos
-#   control <- entrenar_modelo(modelo_Efectiva)
-#   comparacion_Efectiva <- c(
-#     list(
-#       baseline = baseline_modelo(modelo_Efectiva, "Carga_academica_efectiva")),
-#     setNames(lapply(metodos,\(x) evaluar_modelo(modelo_Efectiva,"Carga_academica_efectiva",x,control)),metodos))
-#   
-#   # Generación de la tabla comparativa
-#   Com_Tab_Efectiva <- do.call(
-#     rbind, 
-#     lapply(comparacion_Efectiva, \(x) x$metricas)
-#   )
-#   rownames(Com_Tab_Efectiva) <- NULL
-#   #- Los mejores 5
-#   top_modelos <- Com_Tab_Efectiva |>
-#     dplyr::arrange(RMSE) |>
-#     dplyr::slice(1:5)
-#   # Generación de comparación de los modelos
-#   modelos <- Filter(
-#     \(x) !is.null(x$algoritmo),
-#     comparacion_Efectiva[-1]
-#   )
-#   modelos_train <- setNames(
-#     lapply(modelos, \(x) x$algoritmo),
-#     sapply(modelos, \(x) x$metodo)
-#   )
-#   Com_Mod_Efectiva <- resamples(modelos_train)
-#   summary(Com_Mod_Efectiva)
-#   bwplot(Com_Mod_Efectiva)
-#   #- Los 5 mejores
-#   modelos_top <- modelos_train[top_modelos[["Metodo"]]]
-#   Com_Mod_Top_Efectiva <- resamples(modelos_top)
-#   Com_Mod_Diff_Efectiva <- diff(Com_Mod_Top_Efectiva)
-#   summary(Com_Mod_Diff_Efectiva)
-#   
-#   
-#   
-#   #' *Modelamiento DECLARADA ENCUESTA*
-#   
-#   #Entrenamiento de los modelos
-#   control <- entrenar_modelo(modelo_Declarada_E)
-#   comparacion_Declarada_E <- c(
-#     list(
-#       baseline = baseline_modelo(modelo_Declarada_E, "Carga_Declarada_Encuesta")),
-#     setNames(lapply(metodos,\(x) evaluar_modelo(modelo_Declarada_E,"Carga_Declarada_Encuesta",x,control)),metodos))
-#   # Generación de la tabla comparativa
-#   Com_Tab_Declarada_E <- do.call(
-#     rbind, 
-#     lapply(comparacion_Declarada_E, \(x) x$metricas)
-#   )
-#   rownames(Com_Tab_Declarada_E) <- NULL
-#   #- Los mejores 5
-#   top_modelos <- Com_Tab_Declarada_E |>
-#     dplyr::arrange(RMSE) |>
-#     dplyr::slice(1:5)
-#   # Generación de comparación de los modelos
-#   modelos <- Filter(
-#     \(x) !is.null(x$algoritmo),
-#     comparacion_Declarada_E[-1]
-#   )
-#   modelos_train <- setNames(
-#     lapply(modelos, \(x) x$algoritmo),
-#     sapply(modelos, \(x) x$metodo)
-#   )
-#   Com_Mod_Declarada_E <- resamples(modelos_train)
-#   summary(Com_Mod_Declarada_E)
-#   bwplot(Com_Mod_Declarada_E)
-#   #- Los 5 mejores
-#   modelos_top <- modelos_train[top_modelos[["Metodo"]]]
-#   Com_Mod_Top_Declarada_E <- resamples(modelos_top)
-#   Com_Mod_Diff_Declarada_E <- diff(Com_Mod_Top_Declarada_E)
-#   summary(Com_Mod_Diff_Declarada_E)
-#   
-#   
-#   #' *Modelamiento DECLARADA BITACORA*
-#   
-#   #Entrenamiento de los modelos
-#   control <- entrenar_modelo(modelo_Declarada_B)
-#   comparacion_Declarada_B <- c(
-#     list(
-#       baseline = baseline_modelo(modelo_Declarada_B, "Carga_Declarada_Bitacora")),
-#     setNames(lapply(metodos,\(x) evaluar_modelo(modelo_Declarada_B,"Carga_Declarada_Bitacora",x,control)),metodos))
-#   # Generación de la tabla comparativa
-#   Com_Tab_Declarada_B <- do.call(
-#     rbind, 
-#     lapply(comparacion_Declarada_B, \(x) x$metricas)
-#   )
-#   rownames(Com_Tab_Declarada_B) <- NULL
-#   #- Los mejores 5
-#   top_modelos <- Com_Tab_Declarada_B |>
-#     dplyr::arrange(RMSE) |>
-#     dplyr::slice(1:5)
-#   # Generación de comparación de los modelos
-#   modelos <- Filter(
-#     \(x) !is.null(x$algoritmo),
-#     comparacion_Declarada_B[-1]
-#   )
-#   modelos_train <- setNames(
-#     lapply(modelos, \(x) x$algoritmo),
-#     sapply(modelos, \(x) x$metodo)
-#   )
-#   Com_Mod_Declarada_B <- resamples(modelos_train)
-#   summary(Com_Mod_Declarada_B)
-#   bwplot(Com_Mod_Declarada_B)
-#   #- Los 5 mejores
-#   modelos_top <- modelos_train[top_modelos[["Metodo"]]]
-#   Com_Mod_Top_Declarada_B <- resamples(modelos_top)
-#   Com_Mod_Diff_Declarada_B <- diff(Com_Mod_Top_Declarada_B)
-#   summary(Com_Mod_Diff_Declarada_B)
-#   
-#   #' *Modelamiento PERCIBIDA*
-#   
-#   #Entrenamiento de los modelos
-#   control <- entrenar_modelo(modelo_Percibida)
-#   comparacion_Percibida <- c(
-#     list(
-#       baseline = baseline_modelo(modelo_Percibida, "Carga_Percibida_Encuesta")),
-#     setNames(lapply(metodos,\(x) evaluar_modelo(modelo_Percibida,"Carga_Percibida_Encuesta",x,control)),metodos))
-#   # Generación de la tabla comparativa
-#   Com_Tab_Percibida <- do.call(
-#     rbind, 
-#     lapply(comparacion_Percibida, \(x) x$metricas)
-#   )
-#   rownames(Com_Tab_Percibida) <- NULL
-#   #- Los mejores 5
-#   top_modelos <- Com_Tab_Percibida |>
-#     dplyr::arrange(RMSE) |>
-#     dplyr::slice(1:5)
-#   # Generación de comparación de los modelos
-#   modelos <- Filter(
-#     \(x) !is.null(x$algoritmo),
-#     comparacion_Percibida[-1]
-#   )
-#   modelos_train <- setNames(
-#     lapply(modelos, \(x) x$algoritmo),
-#     sapply(modelos, \(x) x$metodo)
-#   )
-#   Com_Mod_Percibida <- resamples(modelos_train)
-#   summary(Com_Mod_Percibida)
-#   bwplot(Com_Mod_Percibida)
-#   #- Los 5 mejores
-#   modelos_top <- modelos_train[top_modelos[["Metodo"]]]
-#   Com_Mod_Top_Percibida <- resamples(modelos_top)
-#   Com_Mod_Diff_Percibida <- diff(Com_Mod_Top_Percibida)
-#   summary(Com_Mod_Diff_Percibida)
-
-
-# evaluar_modelo <- function(datos, objetivo, metodo){
-#   
-#   datos <- na.omit(datos)
-#   
-#   folds <- groupKFold(
-#     group = datos$ID,
-#     k = 10
-#   )
-#   
-#   control <- trainControl(
-#     method = "cv",
-#     number = 10,
-#     index = folds
-#   )
-#   
-#   datos_modelo <- datos |>
-#     dplyr::select(-ID)
-#   
-#   # Se utiliza para que si hay un error no rompa toda la funcion
-#   modelo <- tryCatch(
-#     train(
-#       as.formula(paste(objetivo,"~ .")),
-#       data = datos_modelo,
-#       method = metodo,
-#       trControl = control
-#     ),
-#     error = function(e) return(NULL)
-#   )
-#   # En caso de que si hay error, hacer un data frame vacio
-#   if(is.null(modelo)){
-#     return(
-#       list(
-#         metodo = metodo,
-#         algoritmo = modelo,
-#         datos = datos,
-#         objetivo = objetivo,
-#         metricas = data.frame(
-#           Metodo = metodo,
-#           RMSE=NA,
-#           MAE=NA,
-#           R2=NA
-#         )
-#       )
-#     )
-#     
-#   }
-#   
-#   list(
-#     # Cual es el metodo que se utilizo
-#     metodo = metodo,
-#     # Cual fue el entrenamiento
-#     algoritmo = modelo,
-#     # Los datos utilizados
-#     datos = datos,
-#     # Cual es el objetivo que se esta estudiando
-#     objetivo = objetivo,
-#     # Tabla con las metricas a comparar
-#     metricas = data.frame(
-#       Metodo = metodo,
-#       RMSE = min(modelo$results$RMSE, na.rm = TRUE),
-#       MAE = min(modelo$results$MAE, na.rm = TRUE),
-#       R2 = max(modelo$results$Rsquared, na.rm = TRUE)
-#     )
-#   )
-# }
-
-
-#' #'* Función *
-#' 
-#' explicar_modelo <- function(resultados, fila = 1){
-#'   datos <- na.omit(resultados$datos)
-#'   
-#'   x <- datos[, !(names(resultados$datos) %in% resultados$objetivo)]
-#'   y <- datos[[resultados$objetivo]]
-#'   
-#'   explainer <- explain(
-#'     model = resultados$algoritmo,
-#'     data = x,
-#'     y = y,
-#'     label = resultados$metodo,
-#'     verbose = FALSE
-#'   )
-#'   
-#'   # mp <- model_parts(explainer)
-#'   
-#'   mp <- model_parts(
-#'     explainer,
-#'     type = "raw"
-#'   )
-#'   
-#'   # print(dim(resultados$datos))
-#'   # 
-#'   # print(ncol(x))
-#'   # 
-#'   # print(dim(mp))
-#'   # 
-#'   # print(head(mp, 15))
-#'   
-#'   grafico_mp <- plot(mp)
-#'   print(plot(mp))
-#'   
-#'   shap <- predict_parts(
-#'     explainer,
-#'     new_observation = x[fila, ],
-#'     type = "shap"
-#'   )
-#'   grafico_shap <- plot(shap)
-#'   print(plot(shap))
-#'   
-#'   list(
-#'     importancia = mp,
-#'     shap = shap,
-#'     grafico_mp = grafico_mp,
-#'     grafico_shad = grafico_shap
-#'   )
-#' }
-
-
-#PRUEBAS PARA LA BITACORA
-
-# inconsistencias <- c()
-# 
-# for (i in 2:length(bitacora)) {
-#   bitacora[[i]] <- bitacora[[i]][grepl("tiempo de estudio autonomo|asistencia a clases", bitacora[[i]]$categorización), ]
-#   nombres_subcategoria <- c(unique(bitacora[[i]]$`subcategoría 1`), unique(bitacora[[i]]$`subcategoría 2`))
-#   
-#   if(length(nombres_subcategoria) != 0){
-#     asignaturas_encontradas <- sapply(nombres_subcategoria, function(x){
-#       sum(grepl(x, listaAsignaturas))
-#     })
-#     cat("bitacora ", i, "\n")
-#     print(names(asignaturas_encontradas[asignaturas_encontradas ==0]))
-#     inconsistencias <- c(inconsistencias, names(asignaturas_encontradas[asignaturas_encontradas == 0]))
-#   }
-# }
-# 
-# inconsistencias <- tibble(inconsistencias)
-# inconsistencias <- inconsistencias |> filter(!is.na(inconsistencias))
-# inconsistencias <- unique(inconsistencias)
-# inconsistencias <- as.list(inconsistencias)
-# 
-# 
-# porcentaje <- stringdistmatrix(
-#   listaAsignaturas,
-#   unlist(inconsistencias),
-#   method = "jw"
-# )
-# row.names(porcentaje) <- listaAsignaturas
-# colnames(porcentaje) <- unlist(inconsistencias)
-# 
-# data.frame(porcentaje)
-
-#Prueba de cual es el metodo más preciso para el proyecto
-# diccionario <- NULL
-# 
-# 
-# jw <- stringdistmatrix(asignaturas_encuesta, listaAsignaturas, method = "jw")
-# dl <- stringdistmatrix(asignaturas_encuesta, listaAsignaturas, method = "dl")
-# lv <- stringdistmatrix(asignaturas_encuesta, listaAsignaturas, method = "lv")
-# cos <- stringdistmatrix(asignaturas_encuesta, listaAsignaturas, method = "cosine")
-# 
-# porcentaje <- jw
-# row.names(porcentaje) <- asignaturas_encuesta
-# colnames(porcentaje) <- listaAsignaturas
-# 
-# mejor <- apply(porcentaje, 1, which.min)
-# 
-# diccionario <- data.frame(
-#   Asignatura_mal = rownames(porcentaje),
-#   Asignatura = colnames(porcentaje)[mejor],
-#   Distancia = porcentaje[cbind(seq_len(nrow(porcentaje)), mejor)]
-# )
-
-
-#para el miercoles 1 de julio
-#Revisar la forma de escribir de los estudiantes para semejarlo a los nombres de nota
-#comparar la cantidad de asignaturas obtenidas dentro de la bitacora con los de la encuesta y ver los problematicos
-#pedirle la informacion del sct chile al profesor
-
-
-#Pasos para agregar las horas de la bitacora a la tabla discriptiva
-# 1- Encontrar una forma de leer todas las paginas de un excel
-# 2- ver una forma de entrar a cada una de las paginas del excel y modificarlas
-# 3- Ver una forma de eliminar todas las filas que no contengan el valor deseado (En este caso "Tiempo de estudio autonomo")
-# 4- ver una forma de contar la cantidad de ocurrencias similares en las actividades hechas
-# 5- Multiplicar la cantidad de ocurrencias de cada actividad con 15 para encontrar los minutos dedicados.
-# 6- por ultimo agregar las horas dedicadas a cada asignatura a la tabla descriptiva.
-
-
-
-
-
-
-
-# Se elimina las columnas puestas en !
-#debio a los datos entregados en las columnas puestas en !, que entregan datos
-#irrelevantes para lo que se busca encontrar.
-encuesta <- encuesta[ , !(names(encuesta) %in% c("Dirección de correo electrónico","A continuación, indique su interés en participar en esta investigación.", "Nombre establecimiento escolar de egreso", "Marca temporal", "¿Por qué dedicó más tiempo a esa asignatura?","¿Por qué dedicó menos tiempo a esa(s) asignatura?"))]
-
-
-
-#Datos faltantes/NA
-#debido a que hay estudiantes, que por diferentes razones, no estan cursando las
-#seis asignaturas disponibles en el semestre, por lo que tubieron que omitir algunas
-#respuestas, con ello se remplazara los NA por la opcion "omision"
-cols <- setdiff(names(encuesta), "ID")
-
-encuesta[cols]<-lapply(
-  encuesta[cols],
-  function(x){
-    x[is.na(x)]<- "omision"
-    x
-  }
-)
-
-
-
-#Cluster no usado(Momentariamente)
-
-#Se esta generando diferentes algoritmos para encontrar la cantidad optima de los cluster a usar
-
-set.seed(10403)
-
-#Primero se esta utilizando en metodo del codo
-costos <- c()
-for(k in 2:20){
-  km <- kmodes(encuesta,
-               modes = k,
-               iter.max = 100)
-  costos[k] <- km$withindiff
-}
-plot(
-  2:20,
-  costos[2:20],
-  type = "b",
-  xlab = "numero de clusters",
-  ylab = "within-cluster dissmilary"
-)
-
-
-encuesta_factor <- encuesta
-encuesta_factor[] <- lapply(encuesta_factor,factor)
-
-d <- daisy(encuesta_factor,
-           metric = "gower")
-sil_prom<-c()
-for (k in 2:20) {
-  km <- kmodes(encuesta, k)
-  sil <- silhouette(km$cluster, d)
-  sil_prom[k] <- mean(sil[,3])
-}
-
-plot(
-  1:20,
-  sil_prom,
-  type = "b",
-  pch = 19,
-  xlab = "Numero de cluster",
-  ylab = "silhouette promedio"
-)
-
-colores <- distinctColorPalette(50)
-prueba2 <- MCA(encuesta, graph = FALSE)
-
-km <- kmodes(encuesta, 2, iter.max = 100)
-fviz_mfa_ind(prueba2,
-             habillage = factor(km$cluster),
-             addEllipses = TRUE)
-
-componente <- as.data.frame(table(km$cluster))
-tabla2 <- ggplot(componente, aes(Var1, Freq)) + geom_col()
-print(tabla2)
-
-sil_score <- silhouette(km$cluster, d)
-plot(sil_score, main = "silhouette plot", col = colores[1:2])
-
-
-
-
-#En caso de necesitar hacer multiples graficos de diferentes
-#tamaños de clusters
-
-
-#prueba3 <- list()
-#cl <- list()
-# for (i in 2:10) {
-#   # Se esta Generando multiples cluster con distinto punto
-#   # de inicio
-#
-#   cl <-  append(cl, list(kmodes(encuesta, i)))
-#   
-#
-#   #se esta utilizando MCA/PCA para ejemplificar como se
-#   #esta relacionando los cluster
-#
-#   tabla1 <-   fviz_mca_ind(
-#     prueba2,
-#     habillage = factor(cl[[i-1]]$cluster),
-#     addEllipses = TRUE
-#   )
-#   print(tabla1)
-# 
-#
-#   # Se graficara el tamaño de los cluster generados tras
-#   # el kmodes, utilizando un grafico de barras
-#
-#   prueba3 <- append(prueba3, list(as.data.frame(table(cl[[i-1]]$cluster))))
-#   tabla2 <-   ggplot(prueba3[[i-1]], aes(Var1, Freq)) +
-#     geom_col()
-#   print(tabla2)
-# 
-#
-#   # Prueba de seleccionar los cluster a usar
-#   # Se utilizara en esta ocación la funcion de siluheta
-#
-#   sil_score <- silhouette(cl[[i-1]]$cluster, dis_matrix)
-#   tabla3 <- plot(sil_score, main = "Silhouette Plot", col = colores[1:i])
-# }
-
-
-
-#Ahora hacer un dummy de la encuesta
-
-encuesta_limpia <- dummy_columns(
-  encuesta,
-  select_columns = names(encuesta)[!(names(encuesta) %in% c("ID","¿A qué asignatura(s) le dedicó menos tiempo?"))],
-  split = ", ",
-  remove_selected_columns = TRUE,
-)
-
-encuesta_limpia <- cSplit_e(
-  encuesta_limpia,
-  "¿A qué asignatura(s) le dedicó menos tiempo?",
-  sep = ",",
-  type = "character",
-  fill = 0,
-  drop = TRUE
-) 
-
-cols <- setdiff(names(encuesta_limpia), "ID")
-
-encuesta_limpia[cols]<-lapply(
-  encuesta_limpia[cols],
-  function(x){
-    x[is.na(x)]<-0
-    x
-  }
-)
-
-#Esto es para modificar los nombres de las columnas, primero quitando los "_" y luego estandarizando las escritura
-names(encuesta_limpia)<- sub("_", " / ", names(encuesta_limpia), perl = TRUE)
-
-#fase 1
-# venir a las charlas de estudiantes defendiendo.
-# Hacer un plan descriptivo que contiene:
-# - la carga academica efectiva.
-# - carga academica declarada (encuesta, horas dichas).
-# - carga academica declarada (Bitacora)
-# - carga academica percibida (encuesta)
-# - Notas del estudiantado
-# se puede organizar en carrera
-# se puede organizar por asignaturas
-#
-# martes cobrarle al profesor el sct de las carreras y asignatura.
-# hacer un analisis descriptiva
-# Realizar un coeficiente de correlacion a la tabla desarrollada
-
-#se puede hacer una estadistica 
-#se puede usar un coeficiente de correlacion
-
-
-#segunda fase
-# crear una caracterización de los estudiantes agrupando datos personales en comparación a como estos afectan a la carga academica
