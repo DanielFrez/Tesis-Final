@@ -1,87 +1,219 @@
-# Instalar los paquetes ====
+# 00. Configuración del entorno ====
 
-paquete<-c(
-  "pkgbuild",
-  "klaR",
-  "remotes",
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Instalación y carga de paquetes*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+paquete <- c(
+  # Procesamiento de datos
   "dplyr",
-  "cluster",
-  "factoextra",
-  "readxl",
   "tidyr",
-  "fastDummies",
+  "readxl",
+  "writexl",
   "stringi",
   "stringr",
-  "vegan",
-  "splitstackshape",
-  "FactoMineR",
-  "ggplot2",
-  "randomcoloR",
   "stringdist",
-  "writexl",
+  "lubridate",
+  "purrr",
+  "tibble",
+  "fastDummies",
+  "splitstackshape",
+  
+  # Visualización
+  "ggplot2",
   "corrplot",
-  "caret",
-  "earth",
-  "Formula",
+  "factoextra",
+  "randomcoloR",
   "plotmo",
   "plotrix",
+  
+  # Análisis estadístico
+  "lme4",
+  "lmerTest",
+  "glmmTMB",
+  "reformulas",
+  "emmeans",
+  "pbkrtest",
+  "boot",
+  "effectsize",
+  "DescTools",
+  "lmtest",
+  "sandwich",
+  "car",
+  "Formula",
+  
+  # Modelos predictivos
+  "caret",
+  "glmnet",
+  "randomForest",
+  "kernlab",
+  "elasticnet",
+  "pls",
   "ranger",
+  "gbm",
+  "Cubist",
+  "earth",
+  "klaR",
+  
+  # Análisis de agrupamiento
+  "cluster",
+  "fpc",
+  "vegan",
+  "FactoMineR",
+  
+  # Dependencias y procedimientos adicionales
+  "pkgbuild",
+  "remotes",
   "shapviz",
   "DALEX",
   "xgboost",
   "ingredients",
-  "DALEXtra",
-  "elasticnet",
-  "DescTools",
-  "lme4",
-  "lmerTest",
-  "DescTools",
-  "effectsize",
-  "boot",
-  "kernelshap",
-  "fpc",
-  "emmeans",
-  "lmtest",
-  "sandwich",
-  "glmmTMB",
-  "reformulas")
+  "DALEXtra"
+)
+
+# Instalar los paquetes que no estén disponibles
 
 for (pkn in paquete) {
-  if(!requireNamespace(pkn, quietly = TRUE )){
-    print(pkn)
+  if (!requireNamespace(pkn, quietly = TRUE)) {
     install.packages(pkn)
   }
+}
+
+# Cargar los paquetes
+
+for (pkn in paquete) {
   library(pkn, character.only = TRUE)
 }
 
-# Obtención de los datos ####
+# Priorizar las funciones de dplyr
 
-# Se setea la dirección donde se trabajaran los datos, no los datos de por si
-setwd("C:/Users/danit/Desktop/Datos Para Tesis") #esto indica donde sera el directorio que se trabajara (es más facil recojer los datos)
+select <- dplyr::select
+filter <- dplyr::filter
 
-#Se guarda la dirección de los datos a utilizar, en caso de necesitarlo, se puede agregar más datos
-ruta_encuesta <- ("Dato Relevante 1. Respuestas Encuesta DeterminaUSACH (anonimizado).xlsx")
-ruta_bitacora <- ("Dato Relevante 2. DatosCategorizadosBitácoras.xlsx")
-ruta_notas <- ("Dato Relevante 3. Cursos - Notas - 2_2023.xlsx")
-ruta_sct <- ("Dato Relevante 4. Sct - Asignaturas.xlsx")
+# 01. Importación de los datos ====
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Configuración de las rutas*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-#Se guarda los datos a utilizar en data.frames con sus nombres
+# Ejecutar el código desde la carpeta raíz
+# del repositorio.
+
+ruta_datos <- "datos"
+
+ruta_encuesta <- file.path(
+  ruta_datos,
+  "Dato Relevante 1. Respuestas Encuesta DeterminaUSACH (anonimizado).xlsx"
+)
+
+ruta_bitacora <- file.path(
+  ruta_datos,
+  "Dato Relevante 2. DatosCategorizadosBitácoras.xlsx"
+)
+
+ruta_notas <- file.path(
+  ruta_datos,
+  "Dato Relevante 3. Cursos - Notas - 2_2023.xlsx"
+)
+
+ruta_sct <- file.path(
+  ruta_datos,
+  "Dato Relevante 4. Sct - Asignaturas.xlsx"
+)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Verificación de los archivos requeridos*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+archivos_requeridos <- c(
+  ruta_encuesta,
+  ruta_bitacora,
+  ruta_notas,
+  ruta_sct
+)
+
+archivos_faltantes <- archivos_requeridos[
+  !file.exists(archivos_requeridos)
+]
+
+if (length(archivos_faltantes) > 0) {
+  stop(
+    paste(
+      "No se encontraron los siguientes archivos:",
+      paste(archivos_faltantes, collapse = "\n"),
+      sep = "\n"
+    )
+  )
+}
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *Lectura de los archivos*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 encuesta <- read_excel(ruta_encuesta)
 encuesta_original <- read_excel(ruta_encuesta)
 notas <- read_excel(ruta_notas)
+
 hojas_bitacora <- excel_sheets(ruta_bitacora)
+
 bitacora <- lapply(
   hojas_bitacora,
   read_excel,
   path = ruta_bitacora
 )
+
 names(bitacora) <- hojas_bitacora
+
 sct <- read_excel(ruta_sct)
+
+# Semilla para reproducibilidad
 
 set.seed(10403)
 
-# Funciones para estandarizar ----
+# Configuración metodológica de la carga académica
+
+horas_por_sct <- 30
+
+semanas_principal <- 17
+
+semanas_sensibilidad <- c(15, 17, 18)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *01.1. Configuración de las rutas de salida*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Directorio principal de resultados
+ruta_resultados <- "resultados"
+
+# Directorios de almacenamiento
+ruta_tablas <- file.path(ruta_resultados, "tablas")
+ruta_figuras <- file.path(ruta_resultados, "figuras")
+ruta_objetos <- file.path(ruta_resultados, "objetos")
+
+# Creación automática de los directorios
+directorios_salida <- c(
+  ruta_tablas,
+  ruta_figuras,
+  ruta_objetos
+)
+
+for (directorio in directorios_salida) {
+  dir.create(
+    directorio,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+}
+
+# Verificación de los directorios
+stopifnot(all(dir.exists(directorios_salida)))
+
+# 02. Funciones auxiliares ====
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *02.1. Limpieza y normalización de texto*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 limpiar_texto <- function(x){
   x |>
     str_to_lower()|>
@@ -223,6 +355,10 @@ normalizar_asignaturas <- function(x){
   trimws(x)
 }
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *02.2. Codificación de variables*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 normalizar_porcentaje <- function(x){
   porcentaje_raro <- c(
     "10 o menos" = "01"
@@ -299,6 +435,10 @@ Carreras <- function(x){
   }
   trimws(x)
 }
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *02.3. Ajuste de porcentajes de dedicación*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ajustar_porcentajes <- function(x) {
   
@@ -380,9 +520,13 @@ clasificar_ajuste <- function(x) {
   return("Normalización proporcional")
 }
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *02.4. Funciones para análisis estadísticos*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 bland_altman_repetido <- function(datos){
   
-  modelo <- lmer(
+  modelo <- lmerTest::lmer(
     Diferencia ~ 1 + (1 | ID),
     data = datos,
     REML = TRUE
@@ -484,6 +628,10 @@ calcular_icc <- function(modelo) {
   )
 }
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *02.5. Estadísticos descriptivos y valores faltantes*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 media_segura <- function(x){
   if (all(is.na(x))) return(NA_real_)
   mean(x, na.rm = TRUE)
@@ -509,7 +657,9 @@ max_seguro <- function(x){
   max(x, na.rm = TRUE)
 }
 
-# Estandarización de la notas ====
+# 03. Procesamiento de datos ====
+
+# 03.1. Estandarización de las notas ----
 
 #normalizar las palabras dentro del excel
 columnas <- colnames(notas)[-(1:2)]
@@ -555,22 +705,39 @@ listaAsignaturas <- listaAsignaturas[listaAsignaturas != ""]
 listaAsignaturas <- unique(listaAsignaturas)
 
 
-# Estandarización de la SCT ====
+# 03.2. Estandarización de los SCT ----
 
 # Normlaizar los nombres de los datos dentro del documento de sct
 for (col in names(sct)) {
   sct[[col]] <- normalizar_romanos(sct[[col]])
   sct[[col]] <- limpiar_texto_bitacora(sct[[col]])
 }
+
+
 # Transformar los datos obtenidos a datos numericos
 sct$Carga_academica_efectiva <- as.integer(sct$Carga_academica_efectiva)
 
-# Estandarizar los datos obtenidos a Horas/semana
+
+# Conversión de créditos SCT a horas cronológicas semanales.
+# Se consideran 30 horas por crédito y 18 semanas
+# para el escenario principal de la investigación.
+#
+# La variable Carga_academica_efectiva conserva su
+# denominación original en el código, pero corresponde
+# a la carga académica estimada mediante SCT.
 sct_HoraSemnas <- sct |>
-  mutate(Carga_academica_efectiva = Carga_academica_efectiva * 30 / 18)
+  mutate(
+    Carga_academica_efectiva =
+      Carga_academica_efectiva *
+      horas_por_sct / semanas_principal
+  )
 
 
-# Estandarización de las Encuesta ####
+# 03.3. Estandarización de la encuesta ----
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.3.1. Limpieza inicial y eliminación de duplicados*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 #Estandarización de letras especiales, capitilación, espacios faltantes.
 columnas <- colnames(encuesta)[-(1:3)]
@@ -586,8 +753,11 @@ encuesta <- encuesta %>%
 encuesta$`Nivel que cursa actualmente en la carrera (corresponde a la asignatura de nivel mas bajo)` <- 
   normalizar_nivel(encuesta$`Nivel que cursa actualmente en la carrera (corresponde a la asignatura de nivel mas bajo)`)
 
-#Columnas que se quieren estandarizar
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.3.2. Normalización de variables*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+#Columnas que se quieren estandarizar
 columnas_declarada <- c(
   "Indique a continuación el porcentaje de tiempo total que dedicó a cada asignatura de este semestre, procurando que la suma de todas las asignaturas sea un 100%  [Asignatura 1]",
   "Indique a continuación el porcentaje de tiempo total que dedicó a cada asignatura de este semestre, procurando que la suma de todas las asignaturas sea un 100%  [Asignatura 2]",
@@ -637,6 +807,11 @@ for (asignatura in columnas_asignaturas) {
   asignaturas_encuesta <- asignaturas_encuesta[!is.na(asignaturas_encuesta)]
 }
 
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.3.3. Homologación de carreras y nombres de variables*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 #CARRERA
 # debido a la dificultad de encontrar un patron para normalizar las carreras
 # se estandarizara a mano
@@ -657,9 +832,9 @@ names(encuesta) <- trimws(names(encuesta))
 names(encuesta) <- gsub( "\\]", "", names(encuesta) )
 names(encuesta) <- gsub( "?", "", names(encuesta) )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Eliminación de carreras de postgrado*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.3.4. Exclusión de estudiantes de posgrado*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 carreras_eliminar <- c(
   "magister en ingenieria informatica",
@@ -673,9 +848,9 @@ encuesta <- encuesta |>
 # Copia de seguridad antigua
 encuesta_procesada <- encuesta
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Diccionario*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.3.5. Construcción del diccionario de asignaturas*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 diccionario <- list()
 
@@ -684,15 +859,15 @@ for (carrera in unique(encuesta$Carrera)) {
   columnas_asignaturas <- paste0("Asignatura ", 1:6)
   
   asignaturas_carrera <- encuesta |>
-    filter(Carrera == carrera) |>
-    select(all_of(columnas_asignaturas)) |>
+    dplyr::filter(Carrera == carrera) |>
+    dplyr::select(dplyr::all_of(columnas_asignaturas)) |>
     unlist(use.names = FALSE) |>
     unique() |>
     na.omit()
   
   asignatura_sct <- sct |>
-    filter(Carrera == carrera) |>
-    pull(Asignatura)
+    dplyr::filter(Carrera == carrera) |>
+    dplyr::pull(Asignatura)
   
   if(length(asignaturas_carrera) == 0 || length(asignatura_sct) == 0)
     next
@@ -716,17 +891,15 @@ for (carrera in unique(encuesta$Carrera)) {
   diccionario[[carrera]] <- dic
 }
 
-diccionario <- bind_rows(diccionario)
+# Consolidación del diccionario de asignaturas
+diccionario <- dplyr::bind_rows(diccionario)
 
-casos_raros <- diccionario |>
-  filter(Distancia > 0.30)
+# Revisión del diccionario
+nrow(diccionario)
 
-diccionario <- diccionario |>
-  filter(Distancia <= 0.30)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revición antes del diccionario*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.3.6. Revisión y corrección manual*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ids_revision <- c(
   "ICBBI1120",
@@ -759,9 +932,9 @@ diccionario_manual_encuesta <- data.frame(
 )
 
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Aplicación del nuevo diccionario*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.3.7. Aplicación del diccionario*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 dic_automatico <- setNames(
   diccionario$Asignatura,
@@ -812,30 +985,26 @@ for(col in columnas_asignaturas){
   encuesta[[col]] <- asignatura_corregida
 }
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Registros que serán eliminados
-encuesta %>%
-  filter(Carrera %in% carreras_eliminar) %>%
-  count(Carrera)
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.3.8. Verificación de la muestra*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# Cantidad total
-encuesta %>%
-  filter(Carrera %in% carreras_eliminar) %>%
-  summarise(N = n())
-
-# Identificar los registros sin mostrar información personal
-encuesta %>%
-  filter(Carrera %in% carreras_eliminar) %>%
-  select(ID, Carrera)
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-encuesta <- encuesta |>
-  dplyr::filter(!Carrera %in% carreras_eliminar)
-
+# Cantidad de estudiantes incluidos en la muestra
 nrow(encuesta)
 
-encuesta %>%
-  count(Carrera, sort = TRUE)
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Distribución de estudiantes según carrera
+encuesta |>
+  dplyr::count(Carrera, sort = TRUE)
+
+# Verificación de la exclusión de estudiantes de posgrado
+stopifnot(
+  !any(encuesta$Carrera %in% carreras_eliminar)
+)
+
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.3.9. Ajuste de porcentajes de dedicación*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 
 # Estandarizar los porcentaje de horas a horas/semana
@@ -866,6 +1035,12 @@ encuesta[columnas_declarada] <- t(
   )
 )
 
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.3.10. Conversión a horas semanales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+
 # Diccionarios de SCT
 diccionario_sct <- setNames( sct$Carga_academica_efectiva, paste(sct$Carrera, sct$Asignatura, sep = "|") )
 
@@ -879,7 +1054,8 @@ for (i in 1:nrow(encuesta)) {
     diccionario_sct[key]
   })
   total_sct <- sum(sct_asignaturas, na.rm = TRUE)
-  horas_semana <- total_sct * 30 / 18
+  horas_semana <- total_sct *
+    horas_por_sct / semanas_principal
   
   for(j in 1:6){
     paste0("Fila = ", i,"/", "asignatura = ", j)
@@ -887,7 +1063,9 @@ for (i in 1:nrow(encuesta)) {
   }
 }
 
-# Comprobar Encuesta ====
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.3.11. Verificación de la carga declarada*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 columnas_carga_encuesta <- paste0("Carga_Declarada_Encuesta ", 1:6)
 
@@ -925,7 +1103,9 @@ for (i in 1:nrow(encuesta)) {
     data.frame(
       ID = encuesta$ID[i],
       SCT_Total = sum(sct_asignaturas, na.rm = TRUE),
-      Horas_SCT_Semana = sum(sct_asignaturas, na.rm = TRUE) * 30 / 18
+      Horas_SCT_Semana =
+        sum(sct_asignaturas, na.rm = TRUE) *
+        horas_por_sct / semanas_principal
     )
   )
 }
@@ -959,7 +1139,11 @@ revision_totales |>
       )
   )
 
-# Estandarización de la bitácora ----
+# 03.4. Estandarización de la bitácora ----
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.4.1. Eliminación de columnas adicionales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Eliminación de la columna ...9
 for (i in 2:length(bitacora)) {
@@ -968,7 +1152,11 @@ for (i in 2:length(bitacora)) {
   }
 }
 
-# Estandarización de la escritura
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.4.2. Normalización de texto*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Estandarización de la escritura de los registros
 for (i in 2:length(bitacora)) {
   columnas <- colnames(bitacora[[i]][-(1)])
   bitacora[[i]][columnas] <- lapply(
@@ -977,7 +1165,12 @@ for (i in 2:length(bitacora)) {
   )
 }
 
-# Calcula la cantidad maxima de columnas que se haran
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.4.3. Identificación de subcategorías múltiples*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Determinación de la cantidad máxima de subcategorías
+# presentes en los registros de bitácora
 max_columna <- 0
 for(i in 2:length(bitacora)){
   n <- max(lengths(strsplit(bitacora[[i]]$subcategoría, ";", fixed = TRUE)), na.rm = TRUE)
@@ -986,7 +1179,12 @@ for(i in 2:length(bitacora)){
   }
 }
 
-# Separación de los datos compuestos
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *03.4.4. Separación y normalización de subcategorías*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Separación de las subcategorías múltiples y
+# normalización del texto resultante
 for (i in 2:length(bitacora)) {
   bitacora[[i]] <- bitacora[[i]] %>%
     separate(
@@ -1003,12 +1201,12 @@ for (i in 2:length(bitacora)) {
 }
 
 
-# Tabla Descriptivas ====
+# 04. Integración de datos ====
 
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Tabla descriptiva basada en la notas*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *04.1. Construcción de la tabla de calificaciones*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 datos_complementarios <- c(
   "CÓDIGO"
@@ -1033,9 +1231,9 @@ tabla_notas <- tabla_notas %>%
 
 
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Tabla descriptiva basada en la encuesta*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *04.2. Construcción de la tabla de encuesta*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 datos_complementarios <- c(
   "ID",
@@ -1060,9 +1258,9 @@ tabla_encuesta <- tabla_encuesta %>%
 
 
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Tabla de factores externos*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *04.3. Construcción de la tabla de factores externos y perceptivos*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 datos_complementarios <- c(
   "ID",
@@ -1098,7 +1296,7 @@ orden_inicial <- c("ID", "Carrera", "Asignatura", "Nivel")
 tabla_factores <- tabla_factores[, c(orden_inicial, setdiff(names(tabla_factores), orden_inicial))]
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revisión Encuesta - Notas*
+#' *04.4. Verificación de correspondencias entre encuesta y notas*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 asignaturas_encuesta <- encuesta |>
@@ -1166,7 +1364,7 @@ solo_notas
 
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Creación de las tablas*
+#' *04.5. Inicialización de las tablas de bitácora*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 tabla_bitacora <- data.frame(
@@ -1184,13 +1382,15 @@ casos_raros_bitacora_completo <- data.frame()
 casos_raros_bitacora <- c()
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *IDs de los estudiantes con problemas*
-#' *Laboratorio de biomecanica*
+#' *04.6. Diccionarios de corrección y exclusión manual*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# Debido a análisis del diccionario se a decidió manualmente corregir esas asignaturas
-# Se encuentran dos grupos, el primero son estudiantes que contienen laboratorio de biomecanica
-# pero se le asigna biomecanica. Y el otro se le asigna la asignatura a biomecanica cuando no la tiene
+# Correspondencias revisadas manualmente a partir de
+# las asignaturas registradas en la base de calificaciones.
+#
+# Se distinguen las correspondencias corregidas y aquellas
+# que no pudieron justificarse y deben ser descartadas.
+
 
 diccionario_manual_bitacora  <- data.frame(
   ID = c(
@@ -1228,7 +1428,7 @@ diccionario_descartes_bitacora <- data.frame(
 )
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Formación de la tabla bitacora*
+#' *04.7. Homologación y cálculo de la carga declarada mediante bitácora*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 bitacora_procesada <- bitacora
@@ -1399,7 +1599,7 @@ tabla_bitacora <- tabla_bitacora |>
 
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revisión de los casos raros*
+#' *04.8. Revisión de correspondencias aceptadas y rechazadas*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 revision_aceptados <- diccionario_bitacora_completo |>
@@ -1426,7 +1626,7 @@ revision_aceptados
 revision_rechazados
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Eliminación de los casos rechazados*
+#' *04.9. Exclusión de correspondencias rechazadas*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Asignaturas que se van a descartar
@@ -1446,7 +1646,7 @@ tabla_bitacora <- tabla_bitacora |>
   )
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revisión manual de los casos raros*
+#' *04.10. Verificación de las correcciones manuales*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ids_biomecanica <- diccionario_bitacora_completo |>
@@ -1460,7 +1660,7 @@ notas |>
   arrange(CÓDIGO)
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Eliminación manual de los casos raros*
+#' *04.11. Revisión de correspondencias ambiguas*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 casos_academicos_ambiguos  <- casos_raros_bitacora_completo |>
@@ -1493,8 +1693,15 @@ notas |>
 
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Creación de la tabla descriptiva*
+#' *04.12. Construcción de la base de datos integrada*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Integración de las fuentes de información utilizando
+# como unidad de análisis la relación Estudiante--Asignatura.
+#
+# La encuesta constituye la base de referencia para
+# incorporar las calificaciones, la carga declarada
+# mediante bitácora y la carga estimada mediante SCT.
 
 tabla_descriptiva <- left_join(
   tabla_encuesta,
@@ -1525,7 +1732,7 @@ tabla_descriptiva <- tabla_descriptiva[, c(primeras, setdiff(names(tabla_descrip
 columnas_asignaturas <- paste0("Asignatura ", 1:6)
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revisión de los datos*
+#' *04.13. Verificación de la base de datos integrada*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 revision_asignaturas <- encuesta |>
@@ -1559,11 +1766,40 @@ revision_final <- revision_asignaturas |>
       Cantidad_Filas_Descriptiva
   )
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *04.14. Comprobación de la integridad de la base*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# Correlaciones ----
+# Identificación de combinaciones duplicadas
+duplicados_base_integrada <- tabla_descriptiva |>
+  dplyr::count(ID, Asignatura, name = "N") |>
+  dplyr::filter(N > 1)
+
+print(duplicados_base_integrada)
+
+# Verificación de la unidad de análisis
+stopifnot(nrow(duplicados_base_integrada) == 0)
+
+# Resumen de la base integrada
+resumen_base_integrada <- tabla_descriptiva |>
+  dplyr::summarise(
+    N_Estudiantes = dplyr::n_distinct(ID),
+    N_Observaciones = dplyr::n(),
+    N_SCT = sum(!is.na(Carga_academica_efectiva)),
+    N_Encuesta = sum(!is.na(Carga_Declarada_Encuesta)),
+    N_Bitacora = sum(!is.na(Carga_Declarada_Bitacora)),
+    N_Percibida = sum(!is.na(Carga_Percibida_Encuesta)),
+    N_Estudiantes_Bitacora = dplyr::n_distinct(
+      ID[!is.na(Carga_Declarada_Bitacora)]
+    )
+  )
+
+print(resumen_base_integrada)
+
+# 05. Análisis correlacional ====
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Nombres de las variables*
+#' *05.1. Definición de las variables de carga académica*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 variables_cor <- c(
@@ -1588,8 +1824,12 @@ nombres_bonitos <- c(
 )
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Correlaciones con bootstrap por estudiante*
+#' *05.2. Correlaciones con bootstrap por estudiante*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Estimación de las correlaciones entre las medidas
+# de carga académica y sus intervalos de confianza,
+# mediante remuestreo agrupado por estudiante.
 
 crear_matriz <- function(resultados, metodo, variables){
   
@@ -1756,7 +1996,7 @@ colnames(matriz_spearman) <- nombres_grafico; rownames(matriz_spearman) <- nombr
 colnames(matriz_kendall) <- nombres_grafico; rownames(matriz_kendall) <- nombres_grafico
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Resultados Conjuntos*
+#' *05.3. Presentación de los resultados correlacionales*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 resultados_correlacion_final <- resultados_correlacion |>
@@ -1805,8 +2045,17 @@ resultados_correlacion_final |>
 
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Contraste de la hipótesis de trabajo*
+#' *05.4. Contraste de la hipótesis de trabajo*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Comparación de las correlaciones de Pearson entre
+# la carga percibida y la carga declarada mediante
+# bitácora, y entre la carga percibida y la carga
+# estimada mediante SCT.
+#
+# Se utilizan las mismas observaciones para ambas
+# correlaciones y 2000 réplicas bootstrap agrupadas
+# por estudiante.
 
 datos_hipotesis <- tabla_descriptiva |>
   dplyr::select(
@@ -1933,7 +2182,7 @@ colSums(is.finite(
 ))
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Grafico de Correlación*
+#' *05.5. Representación gráfica de las matrices de correlación*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 corrplot::corrplot(
@@ -1976,7 +2225,7 @@ corrplot::corrplot(
 )
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *ForestPlot de la correlaciones*
+#' *05.6. Gráfico de correlaciones e intervalos de confianza*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 grafico_correlaciones <- resultados_correlacion |>
@@ -2032,6 +2281,7 @@ modelo_correlacion <- ggplot(
 
 ggsave(
   filename = "Modelo_Correlación_Conjunto.png",
+  path = ruta_figuras,
   modelo_correlacion,
   width = 10,
   height = 6,
@@ -2039,7 +2289,11 @@ ggsave(
 )
 
 
-# Selección de los datos exploratorio ####
+# 06. Preparación de las bases para el análisis estadístico ====
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.1. Selección e integración de variables explicativas*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 tabla_factores <- tabla_factores %>%
   filter(!(
@@ -2053,17 +2307,33 @@ tabla_completa <- left_join(
   tabla_factores
 )
 
-# Transformar los datos likert a numerico
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.2. Codificación de variables perceptivas*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+
 c_likert <- c( "Semestre_Abrumador", "Tiempo_Insuficiente", "Estres_percibido", "Dificultad_Percibida_Encuesta", "Importancia_Percibida_Encuesta", "Motivacion_Percibida_Encuesta", "Dedicacion_Rendimiento_Encuesta")
 for (n in c_likert) {tabla_completa[[n]] <- as.numeric(likert(tabla_completa[[n]]))}
 
-# Transformar respuestas si/no a binario
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.3. Codificación de variables binarias*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 tabla_completa <- tabla_completa %>%
   mutate(Factor_Salud = ifelse(Factor_Salud =="si", 1, 0))
 
-# Remplaza las carreras del doctorados a otras carreras
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.4. Normalización complementaria de carreras*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 tabla_completa[["Carrera"]] <- Carreras(tabla_completa[["Carrera"]])
-# Transformar en dummy algunas columnas
+
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.5. Construcción de las bases para la modelación*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 c_dummys <- c("Factor_Viaje", "Factor_Responsabilidad", "Factor_Financiamiento", "Factor_Establecimiento_Escolar", "Asignatura", "Carrera")
 c_dummys_2 <- c("Factor_Viaje", "Factor_Responsabilidad", "Factor_Financiamiento", "Factor_Establecimiento_Escolar")
 
@@ -2115,7 +2385,11 @@ tabla_completa_2 <- tabla_completa_2 %>%
     everything()
   )
 
-# Abrevia los nombres que son demasiados largos
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.6. Estandarización final de nombres y categorías*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 names(tabla_completa) <- avreviacion(names(tabla_completa))
 # remplaza los espacios con "_"
 names(tabla_completa) <- gsub("\\s+", "_", names(tabla_completa))
@@ -2126,7 +2400,286 @@ lista <- c("Factor_Responsabilidad", "Factor_Viaje", "Factor_Financiamiento", "F
 for (col in lista) {tabla_completa_2[col] <- lapply(tabla_completa_2[col], avreviacion)}
 names(tabla_completa_2) <- gsub("\\s+", "_", names(tabla_completa_2))
 
-# Discrepancias respecto de la carga nominal SCT ----
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.7. Preparación complementaria de las variables de análisis*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Cálculo de las discrepancias, codificación de
+# variables categóricas y separación de los tipos
+# de responsabilidad declarados por los estudiantes.
+
+
+tabla_completa_2 <- tabla_completa_2 |>
+  mutate(
+    Dif_Encuesta = Carga_Declarada_Encuesta - Carga_academica_efectiva,
+    Dif_Bitacora = Carga_Declarada_Bitacora - Carga_academica_efectiva
+  )
+
+tabla_completa_2$Carrera <- factor(tabla_completa_2$Carrera)
+tabla_completa_2$Asignatura <- factor(tabla_completa_2$Asignatura)
+
+tabla_completa_2 <- tabla_completa_2 |>
+  mutate(
+    Responsabilidad_Cuidado = ifelse(
+      Factor_Responsabilidad %in%
+        c("si_cuidado", "si_financiaro_cuidado"),
+      1, 0
+    ),
+    
+    Responsabilidad_Financiera = ifelse(
+      Factor_Responsabilidad %in%
+        c("si_financiaro", "si_financiaro_cuidado"),
+      1, 0
+    )
+  )
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.8. Evaluación del posible sesgo por datos faltantes*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Construcción de una base a nivel de estudiante
+# para evaluar diferencias entre quienes presentan
+# al menos un registro válido de bitácora y quienes
+# no disponen de esta información.
+#
+# Las variables asociadas a asignaturas se resumen
+# por estudiante para evitar la pseudorreplicación.
+
+
+sesgo_estudiantes <- tabla_completa_2 |>
+  dplyr::group_by(ID) |>
+  dplyr::summarise(
+    
+    RespondioBitacora = any(
+      !is.na(Carga_Declarada_Bitacora)
+    ),
+    
+    Nota_Promedio = mean(Nota, na.rm = TRUE),
+    
+    Carga_Percibida_Promedio =
+      mean(Carga_Percibida_Encuesta, na.rm = TRUE),
+    
+    Dificultad_Promedio =
+      mean(Dificultad_Percibida_Encuesta, na.rm = TRUE),
+    
+    Importancia_Promedio =
+      mean(Importancia_Percibida_Encuesta, na.rm = TRUE),
+    
+    Motivacion_Promedio =
+      mean(Motivacion_Percibida_Encuesta, na.rm = TRUE),
+    
+    Dedicacion_Rendimiento_Promedio =
+      mean(Dedicacion_Rendimiento_Encuesta, na.rm = TRUE),
+    
+    Carrera = dplyr::first(Carrera),
+    Nivel = dplyr::first(Nivel),
+    
+    Semestre_Abrumador = dplyr::first(Semestre_Abrumador),
+    Tiempo_Insuficiente = dplyr::first(Tiempo_Insuficiente),
+    Estres_percibido = dplyr::first(Estres_percibido),
+    
+    Factor_Salud = dplyr::first(Factor_Salud),
+    Responsabilidad_Financiera = dplyr::first(Responsabilidad_Financiera),
+    Responsabilidad_Cuidado = dplyr::first(Responsabilidad_Cuidado),
+    Factor_Viaje = dplyr::first(Factor_Viaje),
+    Factor_Financiamiento = dplyr::first(Factor_Financiamiento),
+    Factor_Establecimiento_Escolar =
+      dplyr::first(Factor_Establecimiento_Escolar),
+    
+    .groups = "drop"
+  ) |>
+  dplyr::mutate(
+    dplyr::across(
+      c(
+        Nota_Promedio,
+        Carga_Percibida_Promedio,
+        Dificultad_Promedio,
+        Importancia_Promedio,
+        Motivacion_Promedio,
+        Dedicacion_Rendimiento_Promedio
+      ),
+      ~ dplyr::if_else(is.nan(.x), NA_real_, .x)
+    )
+  )
+
+nrow(sesgo_estudiantes)
+
+table(sesgo_estudiantes$RespondioBitacora)
+
+sesgo_estudiantes |>
+  summarise(
+    NA_Nota = sum(is.na(Nota_Promedio)),
+    NA_Carga = sum(is.na(Carga_Percibida_Promedio)),
+    NA_Dificultad = sum(is.na(Dificultad_Promedio)),
+    NA_Importancia = sum(is.na(Importancia_Promedio)),
+    NA_Motivacion = sum(is.na(Motivacion_Promedio)),
+    NA_Dedicacion = sum(is.na(Dedicacion_Rendimiento_Promedio))
+  )
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.9. Selección de variables para la evaluación del sesgo*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Variables categóricas
+variables_categoricas <- c(
+  "Carrera",
+  "Nivel",
+  "Factor_Salud",
+  "Responsabilidad_Financiera",
+  "Responsabilidad_Cuidado",
+  "Factor_Viaje",
+  "Factor_Financiamiento",
+  "Factor_Establecimiento_Escolar"
+)
+
+# Variables cuantitativas y ordinales
+variables_ordinales <- c(
+  "Nota_Promedio",
+  "Carga_Percibida_Promedio",
+  "Dificultad_Promedio",
+  "Importancia_Promedio",
+  "Motivacion_Promedio",
+  "Dedicacion_Rendimiento_Promedio",
+  "Semestre_Abrumador",
+  "Tiempo_Insuficiente",
+  "Estres_percibido"
+)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.10. Comparación de variables categóricas*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Prueba exacta de Fisher con simulación Monte Carlo
+# mediante 100000 réplicas.
+
+
+resultados_fisher <- lapply(
+  variables_categoricas,
+  function(variable) {
+    
+    set.seed(10403)
+    
+    datos <- sesgo_estudiantes |>
+      dplyr::select(
+        RespondioBitacora,
+        dplyr::all_of(variable)
+      ) |>
+      tidyr::drop_na()
+    
+    tabla <- table(
+      datos[[variable]],
+      datos$RespondioBitacora
+    )
+    
+    prueba <- fisher.test(
+      tabla,
+      simulate.p.value = TRUE,
+      B = 100000
+    )
+    
+    data.frame(
+      Variable = variable,
+      N = nrow(datos),
+      P_value = prueba$p.value
+    )
+  }
+) |>
+  dplyr::bind_rows()
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.11. Comparación de variables cuantitativas y ordinales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Comparación entre estudiantes con y sin registros
+# de bitácora mediante la prueba de Wilcoxon
+# para muestras independientes.
+
+resultados_wilcox <- lapply(
+  variables_ordinales,
+  function(variable) {
+    
+    set.seed(10403)
+    
+    datos <- sesgo_estudiantes |>
+      dplyr::select(
+        RespondioBitacora,
+        dplyr::all_of(variable)
+      ) |>
+      tidyr::drop_na()
+    
+    prueba <- wilcox.test(
+      datos[[variable]] ~
+        datos$RespondioBitacora,
+      exact = FALSE
+    )
+    
+    data.frame(
+      Variable = variable,
+      N = nrow(datos),
+      P_value = prueba$p.value
+    )
+  }
+) |>
+  dplyr::bind_rows()
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.12. Consolidación de resultados y ajuste por comparaciones múltiples*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Integración de los resultados de Fisher y Wilcoxon,
+# aplicando el ajuste de Benjamini-Hochberg.
+
+resultados_sesgo <- bind_rows(
+  resultados_fisher |>
+    mutate(Prueba = "Fisher"),
+  
+  resultados_wilcox |>
+    mutate(Prueba = "Wilcoxon")
+) |>
+  mutate(
+    P_ajustado = p.adjust(
+      P_value,
+      method = "BH"
+    )
+  ) |>
+  select(
+    Variable,
+    Prueba,
+    N,
+    P_value,
+    P_ajustado
+  )
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *06.13. Presentación y almacenamiento de los resultados del sesgo*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+resultados_sesgo
+nombres_sesgo <- names(sesgo_estudiantes)
+
+
+
+save(
+  nombres_sesgo,
+  resultados_sesgo,
+  file = file.path(
+    ruta_objetos,
+    "Sesgo_Encontrado.RData"
+  )
+)
+
+
+# 07. Análisis de discrepancias respecto de la carga académica estimada mediante SCT ====
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *07.1. Cálculo de las discrepancias*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Las discrepancias se calculan restando la carga
+# estimada mediante SCT a la carga declarada.
+#
+# Diferencia positiva: carga declarada superior al SCT.
+# Diferencia negativa: carga declarada inferior al SCT.
 
 tabla_descriptiva <- tabla_descriptiva |>
   mutate(
@@ -2163,6 +2716,15 @@ datos_bitacora <- tabla_descriptiva |>
     Error_Porcentual = 100 * Diferencia / Carga_academica_efectiva
   )
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *07.2. Estadísticos descriptivos de las discrepancias*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Resumen de las discrepancias Encuesta--SCT y
+# Bitácora--SCT mediante medidas de tendencia central,
+# dispersión y proporciones de diferencias positivas
+# y negativas.
+
 
 tabla_comparativa <- dplyr::bind_rows(
   
@@ -2197,7 +2759,9 @@ tabla_comparativa <- dplyr::bind_rows(
     )
 )
 
-# Histogramas de los datos  ----
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *07.3. Distribución de las discrepancias*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 
 histograma_Dif_Encuesta <- ggplot(
@@ -2234,7 +2798,16 @@ histograma_Dif_Bitacora <- ggplot(
   ) +
   theme_minimal()
 
-# Bland-Altman ----
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *07.4. Análisis de Bland-Altman y límites de acuerdo*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Estimación de las diferencias medias y los límites
+# de acuerdo entre las medidas de carga académica.
+#
+# Se considera la estructura de observaciones repetidas
+# por estudiante mediante modelos de efectos mixtos.
+
 
 resultado_ba_encuesta <- bland_altman_repetido(datos_encuesta)
 
@@ -2249,19 +2822,26 @@ resultado_ba_encuesta_final <- datos_encuesta |>
 
 resultado_ba_bitacora <- bland_altman_repetido(datos_bitacora)
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Entrega de Bland-Altman*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Presentación de los resultados de Bland-Altman
+
 
 resultado_ba_encuesta_final
 resultado_ba_bitacora
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *modelo mixto*
+#' *07.5. Evaluación de la tendencia de las discrepancias*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# Centrar el promedio de las mediciones
+# Evaluación de la asociación entre las diferencias
+# y el promedio de las medidas mediante modelos
+# mixtos con intercepto aleatorio por estudiante.
+#
+# Esta asociación no constituye por sí sola evidencia
+# de sesgo proporcional, debido al acoplamiento
+# matemático entre las diferencias y los promedios.
 
+
+# Centrar el promedio de las mediciones
 datos_encuesta <- datos_encuesta |>
   mutate(
     Promedio_C = Promedio - mean(Promedio)
@@ -2301,8 +2881,11 @@ VarCorr(modelo_ba_tendencia_bitacora)
 isSingular(modelo_ba_tendencia_bitacora)
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Construcción de límites condicionales*
+#' *07.6. Construcción de límites de acuerdo condicionales*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Cálculo de la diferencia media y los límites de
+# acuerdo en función del promedio de las mediciones.
 
 crear_limites_ba <- function(modelo, datos, n = 100) {
   
@@ -2354,12 +2937,12 @@ limites_bitacora <- crear_limites_ba(
 )
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Nuevos graficos Bland-Altman*
+#' *07.7. Gráficos de Bland-Altman con límites condicionales*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Bland-Altman: Encuesta - SCT
 
-Bland_Altman_Dif_Encuesta <- ggplot(
+Bland_Altman_Condicional_Encuesta  <- ggplot(
   datos_encuesta,
   aes(x = Promedio, y = Diferencia)
 ) +
@@ -2402,7 +2985,7 @@ Bland_Altman_Dif_Encuesta <- ggplot(
 
 # Bland-Altman: Bitácora - SCT
 
-Bland_Altman_Dif_Bitacora <- ggplot(
+Bland_Altman_Condicional_Bitacora  <- ggplot(
   datos_bitacora,
   aes(x = Promedio, y = Diferencia)
 ) +
@@ -2444,7 +3027,7 @@ Bland_Altman_Dif_Bitacora <- ggplot(
   theme_minimal()
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Tabla Bland-Altman*
+#' *07.8. Tabla de resultados de Bland-Altman*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 tabla_bland_altman <- data.frame(
@@ -2478,8 +3061,12 @@ tabla_bland_altman <- data.frame(
 tabla_bland_altman
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Modelo Bland-Altman*
+#' *07.9. Diagnóstico de los modelos de Bland-Altman*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación de los componentes de varianza y
+# comprobación de ajustes singulares.
+
 
 modelo_ba_encuesta <- lmer(
   Diferencia ~ 1 + (1 | ID),
@@ -2508,8 +3095,9 @@ lme4::isSingular(
 
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Modelos de Bland-Altman*
+#' *07.10. Gráficos de Bland-Altman con límites constantes*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 
 Bland_Altman_Dif_Encuesta <- ggplot(
   datos_encuesta,
@@ -2548,208 +3136,200 @@ Bland_Altman_Dif_Bitacora <- ggplot(
 
 
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *07.11. Almacenamiento de los resultados*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 save(
-  #Discrepandia
+  # Estadísticos descriptivos
   tabla_comparativa,
+  
+  # Histogramas
   histograma_Dif_Encuesta,
   histograma_Dif_Bitacora,
-  # Bland-Altman
+  
+  # Tabla de Bland-Altman
   tabla_bland_altman,
+  
+  # Gráficos con límites constantes
   Bland_Altman_Dif_Encuesta,
   Bland_Altman_Dif_Bitacora,
-  file = "Datos_Bland_altman.RData"
+  
+  # Gráficos con límites condicionales
+  Bland_Altman_Condicional_Encuesta,
+  Bland_Altman_Condicional_Bitacora,
+  
+  file = file.path(
+    ruta_objetos,
+    "Datos_Bland_altman.RData"
+  )
 )
-# Sesgo Semanas 17, 18, 20, 22 ----
+
+
+# 08. Análisis de sensibilidad ====
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Prueba de sensibilidad de semanas 18, 20, 22*
+#' *08.1. Sensibilidad al número de semanas considerado*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+# Evaluación de las discrepancias bajo los escenarios
+# definidos en semanas_sensibilidad.
+#
+# La carga estimada mediante SCT y la carga declarada
+# mediante encuesta se recalculan para cada escenario.
+# La carga declarada mediante bitácora se mantiene
+# constante, debido a su procedimiento independiente
+# de conversión a horas semanales.
 
-tabla_sensibilidad <- tabla_descriptiva |>
-  dplyr::mutate(
+generar_escenarios_sensibilidad <- function(
+    datos,
+    columna_bitacora = "Carga_Declarada_Bitacora",
+    incluir_encuesta = TRUE
+) {
+  
+  for (s in semanas_sensibilidad) {
     
-    # SCT
-    SCT_17 = Carga_academica_efectiva * 18 / 17,
-    SCT_18 = Carga_academica_efectiva,
-    SCT_20 = Carga_academica_efectiva * 18 / 20,
-    SCT_22 = Carga_academica_efectiva * 18 / 22,
+    factor_conversion <- semanas_principal / s
     
-    # Encuesta
-    Encuesta_17 = Carga_Declarada_Encuesta * 18 / 17,
-    Encuesta_18 = Carga_Declarada_Encuesta,
-    Encuesta_20 = Carga_Declarada_Encuesta * 18 / 20,
-    Encuesta_22 = Carga_Declarada_Encuesta * 18 / 22,
+    # Carga estimada mediante SCT
+    datos[[paste0("SCT_", s)]] <-
+      datos$Carga_academica_efectiva *
+      factor_conversion
     
-    # Bitácora
-    Bitacora_17 = Carga_Declarada_Bitacora,
-    Bitacora_18 = Carga_Declarada_Bitacora,
-    Bitacora_20 = Carga_Declarada_Bitacora,
-    Bitacora_22 = Carga_Declarada_Bitacora
-  )
+    # Carga declarada mediante encuesta
+    if (incluir_encuesta) {
+      
+      datos[[paste0("Encuesta_", s)]] <-
+        datos$Carga_Declarada_Encuesta *
+        factor_conversion
+      
+      datos[[paste0("Dif_Encuesta_", s)]] <-
+        datos[[paste0("Encuesta_", s)]] -
+        datos[[paste0("SCT_", s)]]
+    }
+    
+    # Carga declarada mediante bitácora
+    datos[[paste0("Bitacora_", s)]] <-
+      datos[[columna_bitacora]]
+    
+    datos[[paste0("Dif_Bitacora_", s)]] <-
+      datos[[paste0("Bitacora_", s)]] -
+      datos[[paste0("SCT_", s)]]
+  }
+  
+  datos
+}
 
-tabla_sensibilidad <- tabla_sensibilidad |>
-  dplyr::mutate(
-    
-    # Encuesta - SCT
-    Dif_Encuesta_17 = Encuesta_17 - SCT_17,
-    Dif_Encuesta_18 = Encuesta_18 - SCT_18,
-    Dif_Encuesta_20 = Encuesta_20 - SCT_20,
-    Dif_Encuesta_22 = Encuesta_22 - SCT_22,
-    
-    # Bitácora - SCT
-    Dif_Bitacora_17 = Bitacora_17 - SCT_17,
-    Dif_Bitacora_18 = Bitacora_18 - SCT_18,
-    Dif_Bitacora_20 = Bitacora_20 - SCT_20,
-    Dif_Bitacora_22 = Bitacora_22 - SCT_22
-  )
+# Generación de los escenarios de sensibilidad
+
+tabla_sensibilidad <- generar_escenarios_sensibilidad(
+  tabla_descriptiva
+)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *08.2. Estadísticos descriptivos por escenario temporal*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+resumir_escenario_temporal <- function(
+    datos,
+    fuente,
+    semanas
+) {
+  
+  columna_sct <- paste0("SCT_", semanas)
+  columna_declarada <- paste0(fuente, "_", semanas)
+  columna_diferencia <- paste0("Dif_", fuente, "_", semanas)
+  
+  comparacion <- if (fuente == "Encuesta") {
+    "Encuesta - SCT"
+  } else {
+    "Bitácora - SCT"
+  }
+  
+  datos |>
+    tidyr::drop_na(
+      dplyr::all_of(
+        c(columna_sct, columna_declarada)
+      )
+    ) |>
+    dplyr::summarise(
+      Comparacion = comparacion,
+      Semanas = semanas,
+      N = dplyr::n(),
+      
+      Media_SCT = mean(.data[[columna_sct]]),
+      
+      Media_Declarada = mean(
+        .data[[columna_declarada]]
+      ),
+      
+      Media_Diferencia = mean(
+        .data[[columna_diferencia]]
+      ),
+      
+      SD_Diferencia = sd(
+        .data[[columna_diferencia]]
+      ),
+      
+      Mediana_Diferencia = median(
+        .data[[columna_diferencia]]
+      ),
+      
+      Q1_Diferencia = quantile(
+        .data[[columna_diferencia]], 0.25
+      ),
+      
+      Q3_Diferencia = quantile(
+        .data[[columna_diferencia]], 0.75
+      ),
+      
+      Prop_Negativa = mean(
+        .data[[columna_diferencia]] < 0
+      ),
+      
+      Prop_Positiva = mean(
+        .data[[columna_diferencia]] > 0
+      )
+    )
+}
+
+# Generación de los estadísticos descriptivos
 
 resumen_sensibilidad <- dplyr::bind_rows(
   
-  # ENCUESTA
-  tabla_sensibilidad |>
-    tidyr::drop_na(Encuesta_17, SCT_17) |>
-    dplyr::summarise(
-      Comparacion = "Encuesta - SCT",
-      Semanas = 17,
-      N = dplyr::n(),
-      Media_SCT = mean(SCT_17),
-      Media_Declarada = mean(Encuesta_17),
-      Media_Diferencia = mean(Dif_Encuesta_17),
-      SD_Diferencia = sd(Dif_Encuesta_17),
-      Mediana_Diferencia = median(Dif_Encuesta_17),
-      Q1_Diferencia = quantile(Dif_Encuesta_17, 0.25),
-      Q3_Diferencia = quantile(Dif_Encuesta_17, 0.75),
-      Prop_Negativa = mean(Dif_Encuesta_17 < 0),
-      Prop_Positiva = mean(Dif_Encuesta_17 > 0)
-    ),
-  
-  tabla_sensibilidad |>
-    tidyr::drop_na(Encuesta_18, SCT_18) |>
-    dplyr::summarise(
-      Comparacion = "Encuesta - SCT",
-      Semanas = 18,
-      N = dplyr::n(),
-      Media_SCT = mean(SCT_18),
-      Media_Declarada = mean(Encuesta_18),
-      Media_Diferencia = mean(Dif_Encuesta_18),
-      SD_Diferencia = sd(Dif_Encuesta_18),
-      Mediana_Diferencia = median(Dif_Encuesta_18),
-      Q1_Diferencia = quantile(Dif_Encuesta_18, 0.25),
-      Q3_Diferencia = quantile(Dif_Encuesta_18, 0.75),
-      Prop_Negativa = mean(Dif_Encuesta_18 < 0),
-      Prop_Positiva = mean(Dif_Encuesta_18 > 0)
-    ),
-  
-  tabla_sensibilidad |>
-    tidyr::drop_na(Encuesta_20, SCT_20) |>
-    dplyr::summarise(
-      Comparacion = "Encuesta - SCT",
-      Semanas = 20,
-      N = dplyr::n(),
-      Media_SCT = mean(SCT_20),
-      Media_Declarada = mean(Encuesta_20),
-      Media_Diferencia = mean(Dif_Encuesta_20),
-      SD_Diferencia = sd(Dif_Encuesta_20),
-      Mediana_Diferencia = median(Dif_Encuesta_20),
-      Q1_Diferencia = quantile(Dif_Encuesta_20, 0.25),
-      Q3_Diferencia = quantile(Dif_Encuesta_20, 0.75),
-      Prop_Negativa = mean(Dif_Encuesta_20 < 0),
-      Prop_Positiva = mean(Dif_Encuesta_20 > 0)
-    ),
-  
-  tabla_sensibilidad |>
-    tidyr::drop_na(Encuesta_22, SCT_22) |>
-    dplyr::summarise(
-      Comparacion = "Encuesta - SCT",
-      Semanas = 22,
-      N = dplyr::n(),
-      Media_SCT = mean(SCT_22),
-      Media_Declarada = mean(Encuesta_22),
-      Media_Diferencia = mean(Dif_Encuesta_22),
-      SD_Diferencia = sd(Dif_Encuesta_22),
-      Mediana_Diferencia = median(Dif_Encuesta_22),
-      Q1_Diferencia = quantile(Dif_Encuesta_22, 0.25),
-      Q3_Diferencia = quantile(Dif_Encuesta_22, 0.75),
-      Prop_Negativa = mean(Dif_Encuesta_22 < 0),
-      Prop_Positiva = mean(Dif_Encuesta_22 > 0)
-    ),
-  
-  # BITÁCORA
-  tabla_sensibilidad |>
-    tidyr::drop_na(Bitacora_17, SCT_17) |>
-    dplyr::summarise(
-      Comparacion = "Bitácora - SCT",
-      Semanas = 17,
-      N = dplyr::n(),
-      Media_SCT = mean(SCT_17),
-      Media_Declarada = mean(Bitacora_17),
-      Media_Diferencia = mean(Dif_Bitacora_17),
-      SD_Diferencia = sd(Dif_Bitacora_17),
-      Mediana_Diferencia = median(Dif_Bitacora_17),
-      Q1_Diferencia = quantile(Dif_Bitacora_17, 0.25),
-      Q3_Diferencia = quantile(Dif_Bitacora_17, 0.75),
-      Prop_Negativa = mean(Dif_Bitacora_17 < 0),
-      Prop_Positiva = mean(Dif_Bitacora_17 > 0)
-    ),
-  
-  tabla_sensibilidad |>
-    tidyr::drop_na(Bitacora_18, SCT_18) |>
-    dplyr::summarise(
-      Comparacion = "Bitácora - SCT",
-      Semanas = 18,
-      N = dplyr::n(),
-      Media_SCT = mean(SCT_18),
-      Media_Declarada = mean(Bitacora_18),
-      Media_Diferencia = mean(Dif_Bitacora_18),
-      SD_Diferencia = sd(Dif_Bitacora_18),
-      Mediana_Diferencia = median(Dif_Bitacora_18),
-      Q1_Diferencia = quantile(Dif_Bitacora_18, 0.25),
-      Q3_Diferencia = quantile(Dif_Bitacora_18, 0.75),
-      Prop_Negativa = mean(Dif_Bitacora_18 < 0),
-      Prop_Positiva = mean(Dif_Bitacora_18 > 0)
-    ),
-  
-  tabla_sensibilidad |>
-    tidyr::drop_na(Bitacora_20, SCT_20) |>
-    dplyr::summarise(
-      Comparacion = "Bitácora - SCT",
-      Semanas = 20,
-      N = dplyr::n(),
-      Media_SCT = mean(SCT_20),
-      Media_Declarada = mean(Bitacora_20),
-      Media_Diferencia = mean(Dif_Bitacora_20),
-      SD_Diferencia = sd(Dif_Bitacora_20),
-      Mediana_Diferencia = median(Dif_Bitacora_20),
-      Q1_Diferencia = quantile(Dif_Bitacora_20, 0.25),
-      Q3_Diferencia = quantile(Dif_Bitacora_20, 0.75),
-      Prop_Negativa = mean(Dif_Bitacora_20 < 0),
-      Prop_Positiva = mean(Dif_Bitacora_20 > 0)
-    ),
-  
-  tabla_sensibilidad |>
-    tidyr::drop_na(Bitacora_22, SCT_22) |>
-    dplyr::summarise(
-      Comparacion = "Bitácora - SCT",
-      Semanas = 22,
-      N = dplyr::n(),
-      Media_SCT = mean(SCT_22),
-      Media_Declarada = mean(Bitacora_22),
-      Media_Diferencia = mean(Dif_Bitacora_22),
-      SD_Diferencia = sd(Dif_Bitacora_22),
-      Mediana_Diferencia = median(Dif_Bitacora_22),
-      Q1_Diferencia = quantile(Dif_Bitacora_22, 0.25),
-      Q3_Diferencia = quantile(Dif_Bitacora_22, 0.75),
-      Prop_Negativa = mean(Dif_Bitacora_22 < 0),
-      Prop_Positiva = mean(Dif_Bitacora_22 > 0)
+  lapply(c("Encuesta", "Bitacora"), function(fuente) {
+    
+    dplyr::bind_rows(
+      
+      lapply(semanas_sensibilidad, function(s) {
+        
+        resumir_escenario_temporal(
+          tabla_sensibilidad,
+          fuente,
+          s
+        )
+        
+      })
+      
     )
+    
+  })
+  
 )
 
-resumen_sensibilidad
+print(resumen_sensibilidad, width = Inf, n = Inf)
+
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Intervalos de confianza Bitácora-SCT
+#' *08.3. Intervalos de confianza de las discrepancias Bitácora--SCT*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Ajuste de modelos mixtos independientes para cada
+# escenario temporal.
+#
+# Se comparan estructuras con intercepto aleatorio
+# por estudiante y estructuras con interceptos
+# aleatorios por estudiante y asignatura.
 
 datos_ic_bitacora <- tabla_sensibilidad |>
   dplyr::select(
@@ -2765,7 +3345,7 @@ datos_ic_bitacora <- tabla_sensibilidad |>
   dplyr::mutate(
     Semanas = factor(
       gsub("Dif_Bitacora_", "", Escenario),
-      levels = c("17", "18", "20", "22")
+      levels = as.character(semanas_sensibilidad)
     ),
     ID = factor(ID),
     Asignatura = factor(Asignatura)
@@ -2782,12 +3362,6 @@ datos_por_escenario <- split(
 sapply(datos_por_escenario, nrow)
 
 #Modelo Mixto
-# modelo_ic_bitacora <- lmer(
-#   Discrepancia ~ 0 + Semanas + (1|ID) + (1 | ID_Asignatura),
-#   data = datos_ic_bitacora,
-#   REML = TRUE
-# )
-
 modelos_ic_bitacora_ID <- lapply(
   datos_por_escenario,
   function(datos) {
@@ -2920,20 +3494,16 @@ print(resultados_ic_bitacora_ID, width = Inf)
 
 print(resultados_ic_bitacora_ID_Asignatura, width = Inf)
 
-
-# Medias estimadas e intervalos de cofianza
-# ic_bitacora <- emmeans(
-#   modelo_ic_bitacora,
-#   ~ Semanas
-# )
-# 
-# resultados_ic_bitacora <- as.data.frame(
-#   confint(ic_bitacora)
-# )
-
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Proporción de la bitácora
+#' *08.4. Proporciones de discrepancias e intervalos bootstrap*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Estimación de las proporciones de discrepancias
+# positivas y negativas para cada escenario temporal.
+#
+# Los intervalos de confianza se obtienen mediante
+# 5000 réplicas bootstrap agrupadas por estudiante.
+
 
 porporciones_bitacora <- datos_ic_bitacora |>
   dplyr::group_by(Semanas) |>
@@ -3016,17 +3586,19 @@ tabla_proporciones_bitacora <- porporciones_bitacora |>
 
 tabla_proporciones_bitacora
 
-# comprobación_semanas_bitacora ----
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *08.5. Sensibilidad según la cobertura temporal de la bitácora*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#Primera Prueba
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Restricción del análisis a las combinaciones
+# Estudiante--Asignatura que presentan registros
+# de bitácora durante al menos tres semanas.
 
-#filtrado de las asignaturas con más de 3 semanas
 tabla_bitacora_3semanas <- tabla_bitacora |>
   dplyr::filter(Semanas_Registradas >= 3)
 
-#intregación de las horas SCT
+# Integración de las horas SCT
+
 tabla_sensibilidad_3semanas <- tabla_bitacora_3semanas |>
   dplyr::inner_join(
     tabla_sensibilidad |>
@@ -3036,20 +3608,18 @@ tabla_sensibilidad_3semanas <- tabla_bitacora_3semanas |>
         Carga_academica_efectiva
       ),
     by = c("ID", "Asignatura")
-  ) |>
-  dplyr::mutate(
-    SCT_17 = Carga_academica_efectiva * 18 / 17,
-    SCT_18 = Carga_academica_efectiva,
-    SCT_20 = Carga_academica_efectiva * 18 / 20,
-    SCT_22 = Carga_academica_efectiva * 18 / 22,
-    
-    Dif_Bitacora_17 = Carga_Declarada_Bitacora - SCT_17,
-    Dif_Bitacora_18 = Carga_Declarada_Bitacora - SCT_18,
-    Dif_Bitacora_20 = Carga_Declarada_Bitacora - SCT_20,
-    Dif_Bitacora_22 = Carga_Declarada_Bitacora - SCT_22
   )
 
-#Observaciones de estudiantes
+# Generación de los escenarios temporales
+
+tabla_sensibilidad_3semanas <-
+  generar_escenarios_sensibilidad(
+    tabla_sensibilidad_3semanas,
+    incluir_encuesta = FALSE
+  )
+
+# Observaciones y estudiantes incluidos
+
 tabla_sensibilidad_3semanas |>
   dplyr::summarise(
     N_observaciones = dplyr::n(),
@@ -3058,11 +3628,19 @@ tabla_sensibilidad_3semanas |>
     .groups = "drop"
   )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#Segunda Prueba
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *08.6. Sensibilidad al denominador de la bitácora*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-#Registrar semanas que el estudiantes registro alguna actividad
+# Cálculo alternativo de la carga semanal declarada
+# mediante bitácora, utilizando como denominador
+# el número de semanas con actividad registrada
+# por el estudiante.
+#
+# Este procedimiento permite evaluar la sensibilidad
+# al denominador definido por asignatura en el
+# análisis principal.
+
 semanas_estudiante <- dplyr::bind_rows(
   lapply(2:length(bitacora), function(i) {
     
@@ -3103,7 +3681,8 @@ tabla_bitacora_denominador <- tabla_bitacora |>
 
 tabla_bitacora_denominador
 
-#Integramos las horas SCT
+# Integración de las horas SCT
+
 tabla_sensibilidad_denominador <- tabla_bitacora_denominador |>
   dplyr::inner_join(
     tabla_sensibilidad |>
@@ -3113,24 +3692,23 @@ tabla_sensibilidad_denominador <- tabla_bitacora_denominador |>
         Carga_academica_efectiva
       ),
     by = c("ID", "Asignatura")
-  ) |>
-  dplyr::mutate(
-    SCT_17 = Carga_academica_efectiva * 18 / 17,
-    SCT_18 = Carga_academica_efectiva,
-    SCT_20 = Carga_academica_efectiva * 18 / 20,
-    SCT_22 = Carga_academica_efectiva * 18 / 22,
-    
-    Dif_Bitacora_17 = Carga_Bitacora_Alternativa - SCT_17,
-    Dif_Bitacora_18 = Carga_Bitacora_Alternativa - SCT_18,
-    Dif_Bitacora_20 = Carga_Bitacora_Alternativa - SCT_20,
-    Dif_Bitacora_22 = Carga_Bitacora_Alternativa - SCT_22
+  )
+
+# Generación de los escenarios temporales
+# utilizando el denominador alternativo
+
+tabla_sensibilidad_denominador <-
+  generar_escenarios_sensibilidad(
+    tabla_sensibilidad_denominador,
+    columna_bitacora = "Carga_Bitacora_Alternativa",
+    incluir_encuesta = FALSE
   )
 
 tabla_sensibilidad_denominador
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#Comprarar los resultados
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *08.7. Comparación descriptiva de los análisis complementarios*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 resumen_sensibilidad_bitacora <- function(datos, variable) {
   
@@ -3157,35 +3735,34 @@ resumen_sensibilidad_bitacora <- function(datos, variable) {
 
 resumen_sensibilidad_bitacora
 
+# Columnas correspondientes a los escenarios temporales
+
+columnas_dif_bitacora <- paste0(
+  "Dif_Bitacora_",
+  semanas_sensibilidad
+)
+
 # Análisis con tres o más semanas
+
 resumen_3semanas <- resumen_sensibilidad_bitacora(
   tabla_sensibilidad_3semanas,
-  c(
-    "Dif_Bitacora_17",
-    "Dif_Bitacora_18",
-    "Dif_Bitacora_20",
-    "Dif_Bitacora_22"
-  )
+  columnas_dif_bitacora
 )
 
 resumen_3semanas
 
 # Análisis con denominador por estudiante
+
 resumen_denominador <- resumen_sensibilidad_bitacora(
   tabla_sensibilidad_denominador,
-  c(
-    "Dif_Bitacora_17",
-    "Dif_Bitacora_18",
-    "Dif_Bitacora_20",
-    "Dif_Bitacora_22"
-  )
+  columnas_dif_bitacora
 )
 
 resumen_denominador
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Identificar semanas registradas
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *08.8. Verificación de las semanas registradas*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 semanas_por_asignatura <- bitacora_procesada |>
   dplyr::bind_rows(.id = "ID") |>
@@ -3219,31 +3796,410 @@ semanas_por_asignatura <- bitacora_procesada |>
   )
 
 
-# Modelo Mixto - Generación de los datos ----
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *08.9. Preparación de los análisis complementarios de sensibilidad*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-tabla_completa_2 <- tabla_completa_2 |>
-  mutate(
-    Dif_Encuesta = Carga_Declarada_Encuesta - Carga_academica_efectiva,
-    Dif_Bitacora = Carga_Declarada_Bitacora - Carga_academica_efectiva
-  )
+preparar_datos_sensibilidad <- function(tabla) {
+  
+  tabla |>
+    dplyr::select(
+      ID,
+      Asignatura,
+      dplyr::all_of(
+        paste0("Dif_Bitacora_", semanas_sensibilidad)
+      )
+    ) |>
+    tidyr::pivot_longer(
+      cols = dplyr::starts_with("Dif_Bitacora_"),
+      names_to = "Semanas",
+      names_prefix = "Dif_Bitacora_",
+      values_to = "Discrepancia"
+    ) |>
+    dplyr::mutate(
+      Semanas = factor(
+        Semanas,
+        levels = as.character(semanas_sensibilidad)
+      ),
+      ID = factor(ID),
+      Asignatura = factor(Asignatura)
+    ) |>
+    tidyr::drop_na(
+      ID,
+      Asignatura,
+      Semanas,
+      Discrepancia
+    )
+  
+}
 
-tabla_completa_2$Carrera <- factor(tabla_completa_2$Carrera)
-tabla_completa_2$Asignatura <- factor(tabla_completa_2$Asignatura)
+# Datos con al menos 3 semanas registradas
 
-tabla_completa_2 <- tabla_completa_2 |>
-  mutate(
-    Responsabilidad_Cuidado = ifelse(
-      Factor_Responsabilidad %in%
-        c("si_cuidado", "si_financiaro_cuidado"),
-      1, 0
+datos_3semanas_modelo <- preparar_datos_sensibilidad(
+  tabla_sensibilidad_3semanas
+)
+
+# Datos con denominador alternativo
+
+datos_denominador_modelo <- preparar_datos_sensibilidad(
+  tabla_sensibilidad_denominador
+)
+
+# Separación por número de semanas
+
+datos_por_escenario_3semanas <- split(
+  datos_3semanas_modelo,
+  datos_3semanas_modelo$Semanas
+)
+
+datos_por_escenario_denominador <- split(
+  datos_denominador_modelo,
+  datos_denominador_modelo$Semanas
+)
+
+# Comprobación del número de observaciones
+
+sapply(datos_por_escenario_3semanas, nrow)
+
+sapply(datos_por_escenario_denominador, nrow)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *08.10. Ajuste de modelos mixtos por escenario temporal*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Comparación de estructuras de efectos aleatorios
+# para los análisis complementarios de cobertura
+# temporal y denominador alternativo.
+
+
+ajustar_modelos_sensibilidad <- function(
+    datos,
+    incluir_asignatura = FALSE
+) {
+  
+  formula_modelo <- if (incluir_asignatura) {
+    
+    Discrepancia ~ 1 + (1 | ID) + (1 | Asignatura)
+    
+  } else {
+    
+    Discrepancia ~ 1 + (1 | ID)
+    
+  }
+  
+  lapply(datos, function(datos_escenario) {
+    
+    lme4::lmer(
+      formula_modelo,
+      data = datos_escenario,
+      REML = TRUE
+    )
+    
+  })
+  
+}
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Sensibilidad: al menos 3 semanas
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Intercepto aleatorio por estudiante
+
+modelos_3semanas_ID <- ajustar_modelos_sensibilidad(
+  datos_por_escenario_3semanas,
+  incluir_asignatura = FALSE
+)
+
+# Interceptos aleatorios por estudiante y asignatura
+
+modelos_3semanas_ID_Asignatura <- ajustar_modelos_sensibilidad(
+  datos_por_escenario_3semanas,
+  incluir_asignatura = TRUE
+)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Sensibilidad: denominador alternativo
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Intercepto aleatorio por estudiante
+
+modelos_denominador_ID <- ajustar_modelos_sensibilidad(
+  datos_por_escenario_denominador,
+  incluir_asignatura = FALSE
+)
+
+# Interceptos aleatorios por estudiante y asignatura
+
+modelos_denominador_ID_Asignatura <- ajustar_modelos_sensibilidad(
+  datos_por_escenario_denominador,
+  incluir_asignatura = TRUE
+)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *08.11. Diagnóstico de los modelos de sensibilidad*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación de la convergencia, singularidad
+# y componentes de varianza de los modelos.
+
+diagnosticar_modelos_sensibilidad <- function(
+    modelos_ID,
+    modelos_ID_Asignatura,
+    escenario
+) {
+  
+  tibble::tibble(
+    Escenario = escenario,
+    
+    Semanas = as.numeric(names(modelos_ID)),
+    
+    Singular_ID = sapply(
+      modelos_ID,
+      lme4::isSingular
     ),
     
-    Responsabilidad_Financiera = ifelse(
-      Factor_Responsabilidad %in%
-        c("si_financiaro", "si_financiaro_cuidado"),
-      1, 0
-    )
+    Singular_ID_Asignatura = sapply(
+      modelos_ID_Asignatura,
+      lme4::isSingular
+    ),
+    
+    AIC_ID = sapply(
+      modelos_ID,
+      AIC
+    ),
+    
+    AIC_ID_Asignatura = sapply(
+      modelos_ID_Asignatura,
+      AIC
+    ),
+    
+    Diferencia_AIC = AIC_ID - AIC_ID_Asignatura
   )
+  
+}
+
+# Diagnóstico: cobertura temporal
+
+diagnostico_3semanas <- diagnosticar_modelos_sensibilidad(
+  modelos_3semanas_ID,
+  modelos_3semanas_ID_Asignatura,
+  "Al menos 3 semanas"
+)
+
+# Diagnóstico: denominador alternativo
+
+diagnostico_denominador <- diagnosticar_modelos_sensibilidad(
+  modelos_denominador_ID,
+  modelos_denominador_ID_Asignatura,
+  "Denominador por estudiante"
+)
+
+# Integración de los diagnósticos
+
+diagnostico_sensibilidad <- dplyr::bind_rows(
+  diagnostico_3semanas,
+  diagnostico_denominador
+)
+
+print(diagnostico_sensibilidad, width = Inf)
+
+# Componentes de varianza: cobertura temporal
+
+lapply(
+  modelos_3semanas_ID_Asignatura,
+  function(m) {
+    as.data.frame(lme4::VarCorr(m))
+  }
+)
+
+# Componentes de varianza: denominador alternativo
+
+lapply(
+  modelos_denominador_ID_Asignatura,
+  function(m) {
+    as.data.frame(lme4::VarCorr(m))
+  }
+)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *08.12. Estimaciones e intervalos de confianza de los análisis complementarios*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Resultados con intercepto por estudiante
+
+resultados_3semanas_ID <- obtener_ic_sensibilidad(
+  modelos_3semanas_ID,
+  datos_por_escenario_3semanas
+)
+
+# Resultados con interceptos por estudiante y asignatura
+
+resultados_3semanas_ID_Asignatura <- obtener_ic_sensibilidad(
+  modelos_3semanas_ID_Asignatura,
+  datos_por_escenario_3semanas
+)
+
+# Resultados con intercepto por estudiante
+
+resultados_denominador_ID <- obtener_ic_sensibilidad(
+  modelos_denominador_ID,
+  datos_por_escenario_denominador
+)
+
+# Resultados con interceptos por estudiante y asignatura
+
+resultados_denominador_ID_Asignatura <- obtener_ic_sensibilidad(
+  modelos_denominador_ID_Asignatura,
+  datos_por_escenario_denominador
+)
+
+# Resultados: intercepto por estudiante
+
+resultados_sensibilidad_ID <- dplyr::bind_rows(
+  
+  resultados_3semanas_ID |>
+    dplyr::mutate(
+      Escenario = "Al menos 3 semanas"
+    ),
+  
+  resultados_denominador_ID |>
+    dplyr::mutate(
+      Escenario = "Denominador por estudiante"
+    )
+  
+) |>
+  dplyr::relocate(Escenario)
+
+
+# Resultados: interceptos por estudiante y asignatura
+
+resultados_sensibilidad_ID_Asignatura <- dplyr::bind_rows(
+  
+  resultados_3semanas_ID_Asignatura |>
+    dplyr::mutate(
+      Escenario = "Al menos 3 semanas"
+    ),
+  
+  resultados_denominador_ID_Asignatura |>
+    dplyr::mutate(
+      Escenario = "Denominador por estudiante"
+    )
+  
+) |>
+  dplyr::relocate(Escenario)
+
+
+# Mostrar resultados
+
+print(resultados_sensibilidad_ID, width = Inf)
+
+print(resultados_sensibilidad_ID_Asignatura, width = Inf)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *08.13. Selección definitiva de los modelos de sensibilidad*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Se seleccionan los modelos con interceptos
+# aleatorios por estudiante y asignatura para
+# los tres análisis de sensibilidad.
+
+
+# Muestra completa
+
+modelos_ic_bitacora_final <- modelos_ic_bitacora_ID_Asignatura
+
+resultados_ic_bitacora <- resultados_ic_bitacora_ID_Asignatura
+
+
+# Cobertura de al menos 3 semanas
+
+modelos_3semanas_final <- modelos_3semanas_ID_Asignatura
+
+resultados_3semanas <- resultados_3semanas_ID_Asignatura
+
+
+# Denominador alternativo
+
+modelos_denominador_final <- modelos_denominador_ID_Asignatura
+
+resultados_denominador <- resultados_denominador_ID_Asignatura
+
+
+# Resultados complementarios definitivos
+
+resultados_sensibilidad <- resultados_sensibilidad_ID_Asignatura
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *08.14. Consolidación de los resultados de sensibilidad*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+resultados_sensibilidad_final <- dplyr::bind_rows(
+  
+  resultados_ic_bitacora |>
+    dplyr::mutate(
+      Escenario = "Muestra completa"
+    ),
+  
+  resultados_sensibilidad
+  
+) |>
+  dplyr::relocate(Escenario)
+
+print(
+  resultados_sensibilidad_final,
+  width = Inf,
+  n = Inf
+)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *08.15. Verificación final de los modelos seleccionados*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+modelos_sensibilidad_final <- list(
+  Completa = modelos_ic_bitacora_final,
+  Cobertura = modelos_3semanas_final,
+  Denominador = modelos_denominador_final
+)
+
+diagnostico_final_sensibilidad <- purrr::imap_dfr(modelos_sensibilidad_final, function(modelos, escenario) {
+  
+  purrr::imap_dfr(modelos, function(m, semanas) {
+    
+    varianzas <- as.data.frame(lme4::VarCorr(m))
+    
+    tibble::tibble(
+      Escenario = escenario,
+      Semanas = as.numeric(semanas),
+      N = stats::nobs(m),
+      Singular = lme4::isSingular(m),
+      Convergencia = isTRUE(m@optinfo$conv$opt == 0) &&
+        is.null(m@optinfo$conv$lme4$messages),
+      Var_ID = varianzas$vcov[varianzas$grp == "ID"],
+      Var_Asignatura = varianzas$vcov[
+        varianzas$grp == "Asignatura"
+      ],
+      Var_Residual = sigma(m)^2
+    )
+    
+  })
+  
+})
+
+print(
+  diagnostico_final_sensibilidad,
+  width = Inf,
+  n = Inf
+)
+
+# 09. Modelos de efectos mixtos ====
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *09.1. Preparación de los datos para los modelos mixtos*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Construcción de las discrepancias y preparación
+# de las variables explicativas utilizadas en los
+# modelos de Encuesta--SCT y Bitácora--SCT.
 
 
 # Variables utilizadas en Encuesta - SCT
@@ -3275,8 +4231,13 @@ variables_modelo_bitacora <- c(
 
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Preparación de los datos
+#' *09.2. Selección de las observaciones para la modelación*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Selección de casos completos para garantizar
+# que los modelos de una misma comparación
+# utilicen las mismas observaciones.
+
 
 datos_modelo_encuesta_ID <- tabla_completa_2 |>
   dplyr::select(
@@ -3299,22 +4260,13 @@ datos_modelo_bitacora_ID <- tabla_completa_2 |>
   tidyr::drop_na() |>
   droplevels()
 
-
-# Cantidad de observaciones
-
-nrow(datos_modelo_encuesta_ID)
-nrow(datos_modelo_bitacora_ID)
-
-# Cantidad de estudiantes
-
-dplyr::n_distinct(datos_modelo_encuesta_ID$ID)
-dplyr::n_distinct(datos_modelo_bitacora_ID$ID)
-
-# Modelo Mixto - Diferencia Encuesta ----
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *09.3. Modelos mixtos de las discrepancias Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Modelo perceptual: diagnóstico con ID
 
-MME_Perceptual_diagnostico_ID <- lmer(
+MME_Perceptual_diagnostico_ID <- lmerTest::lmer(
   Dif_Encuesta ~
     Carga_Percibida_Encuesta +
     Dificultad_Percibida_Encuesta +
@@ -3330,7 +4282,7 @@ MME_Perceptual_diagnostico_ID <- lmer(
 
 # Modelo perceptual
 
-MME_Perceptual <- lmer(
+MME_Perceptual <- lmerTest::lmer(
   Dif_Encuesta ~
     Carga_Percibida_Encuesta +
     Dificultad_Percibida_Encuesta +
@@ -3350,11 +4302,13 @@ MME_Academico <- update(
   . ~ . + Nota
 )
 
-# Modelo Mixto - Diferencia Bitácora ----
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *09.4. Modelos mixtos de las discrepancias Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Modelo perceptual: diagnóstico sin ID
 
-MMB_Perceptual_Sin_ID <- lmer(
+MMB_Perceptual_Sin_ID <- lmerTest::lmer(
   Dif_Bitacora ~
     Carga_Percibida_Encuesta +
     Semestre_Abrumador +
@@ -3372,7 +4326,7 @@ MMB_Perceptual_Sin_ID <- lmer(
 
 # Modelo perceptual
 
-MMB_Perceptual <- lmer(
+MMB_Perceptual <- lmerTest::lmer(
   Dif_Bitacora ~
     Carga_Percibida_Encuesta +
     Semestre_Abrumador +
@@ -3410,7 +4364,13 @@ MMB_Completo <- update(
     Factor_Establecimiento_Escolar
 )
 
-# Modelo Mixto - Entrega de datos ----
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *09.5. Comparación y diagnóstico de los modelos mixtos*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Comparación de los modelos candidatos y revisión
+# de sus características de ajuste.
+
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Comparación de modelos Encuesta - SCT
@@ -3468,12 +4428,23 @@ revision_modelos <- do.call(
       Columnas_Eliminadas = length(
         attr(getME(modelo, "X"), "col.dropped")
       ),
-      Convergencia = is.null(
-        modelo@optinfo$conv$lme4$messages
-      )
+      Convergencia =
+        isTRUE(modelo@optinfo$conv$opt == 0) &&
+        is.null(modelo@optinfo$conv$lme4$messages)
     )
   })
 )
+
+print(revision_modelos, row.names = FALSE)
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *09.6. Verificación de la compensación de las discrepancias Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación de la suma de las discrepancias por
+# estudiante después de seleccionar los casos
+# completos utilizados en los modelos mixtos.
+
 
 revision_compensacion_encuesta <- datos_modelo_encuesta_ID |>
   dplyr::group_by(ID) |>
@@ -3493,14 +4464,43 @@ sum(
 )
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Modelos mixtos seleccionados
+#' *09.7. Selección definitiva de los modelos mixtos*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 MME_Final <- MME_Perceptual
 MMB_Final <- MMB_Perceptual
 
 
-# Resultados de los modelos seleccionados
+# Verificación de los modelos seleccionados
+
+stopifnot(
+  
+  nobs(MME_Final) == nrow(datos_modelo_encuesta_ID),
+  
+  nobs(MMB_Final) == nrow(datos_modelo_bitacora_ID),
+  
+  !lme4::isSingular(MME_Final),
+  
+  !lme4::isSingular(MMB_Final),
+  
+  isTRUE(MME_Final@optinfo$conv$opt == 0),
+  
+  isTRUE(MMB_Final@optinfo$conv$opt == 0),
+  
+  is.null(MME_Final@optinfo$conv$lme4$messages),
+  
+  is.null(MMB_Final@optinfo$conv$lme4$messages)
+)
+
+message("Modelos mixtos seleccionados correctamente")
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *09.8. Resultados de los modelos mixtos seleccionados*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Estimación de los efectos fijos, intervalos de
+# confianza, valores p ajustados mediante Holm
+# y componentes de varianza.
 
 summary(MME_Final)
 summary(MMB_Final)
@@ -3562,8 +4562,7 @@ coeficientes_MMB
 lapply(modelos_mixtos, VarCorr)
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Diagnóstico de heterocedasticidad
-# Modelos mixtos seleccionados
+#' *09.9. Diagnóstico de los residuos y heterocedasticidad*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 datos_diagnostico_mixto <- function(modelo) {
@@ -3653,11 +4652,15 @@ graficar_escala_localizacion(
 )
 
 
-# Boostrap ----
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *09.10. Intervalos de confianza bootstrap de Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Bootstrap por estudiante - Encuesta SCT
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Estimación de intervalos de confianza mediante
+# 2000 réplicas bootstrap agrupadas por estudiante,
+# conservando la estructura de dependencia de las
+# observaciones correspondientes a un mismo individuo.
+
 
 set.seed(10403)
 
@@ -3770,9 +4773,13 @@ tabla_bootstrap_MME <- data.frame(
 tabla_bootstrap_MME
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Intervalos bootstrap ajustados
-# por comparaciones múltiples
+#' *09.11. Intervalos bootstrap ajustados por comparaciones múltiples*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Construcción de intervalos de confianza bootstrap
+# mediante el ajuste de Bonferroni, considerando
+# el número de predictores del modelo seleccionado.
+
 
 coef_boot_predictores <- bootstrap_MME[
   rownames(bootstrap_MME) != "(Intercept)",
@@ -3807,9 +4814,17 @@ colnames(IC_bootstrap_MME_ajustado) <- c(
 IC_bootstrap_MME_ajustado
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Sensibilidad a la heterocedasticidad
-# Bitácora - SCT
+#' *09.12. Sensibilidad a la heterocedasticidad de Bitácora--SCT*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación complementaria de la sensibilidad
+# de los resultados a la especificación de la
+# varianza residual.
+#
+# Se compara un modelo con varianza residual
+# constante y un modelo con varianza residual
+# dependiente del predictor lineal estandarizado.
+
 
 datos_hetero_bitacora <- datos_modelo_bitacora_ID |>
   dplyr::mutate(
@@ -3886,7 +4901,7 @@ data.frame(
 )
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Comparación de efectos fijos
+#' *09.13. Comparación de los efectos fijos bajo heterocedasticidad*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 extraer_coeficientes_TMB <- function(modelo) {
@@ -3933,77 +4948,74 @@ comparacion_heterocedasticidad <- dplyr::left_join(
     Significativo_Hetero = p_Holm_Hetero < 0.05
   )
 
-diagnostico_MMB_Hetero <- data.frame(
-  Ajustados = fitted(MMB_Heterocedastico),
-  Residuos_Estandarizados = residuals(
-    MMB_Heterocedastico,
-    type = "pearson"
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *09.14. Diagnóstico de los modelos de sensibilidad a la heterocedasticidad*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Construcción de los diagnósticos mediante
+# residuos de Pearson para ambos modelos.
+
+datos_diagnostico_TMB <- function(modelo) {
+  
+  data.frame(
+    Ajustados = fitted(modelo),
+    
+    Residuos_Estandarizados = residuals(
+      modelo,
+      type = "pearson"
+    )
   )
+}
+
+diagnostico_MMB_Homo <- datos_diagnostico_TMB(
+  MMB_Homocedastico
 )
+
+diagnostico_MMB_Hetero <- datos_diagnostico_TMB(
+  MMB_Heterocedastico
+)
+
+# Diagnósticos del modelo homocedástico
+
+graficar_residuos_mixtos(
+  diagnostico_MMB_Homo,
+  "Varianza constante"
+)
+
+graficar_escala_localizacion(
+  diagnostico_MMB_Homo,
+  "Varianza constante"
+)
+
+# Diagnósticos del modelo heterocedástico
 
 graficar_residuos_mixtos(
   diagnostico_MMB_Hetero,
-  "Bitácora-SCT: varianza no constante"
+  "Varianza no constante"
 )
 
 graficar_escala_localizacion(
   diagnostico_MMB_Hetero,
-  "Bitácora-SCT: varianza no constante"
+  "Varianza no constante"
 )
 
-# Comparación del ajuste
-AIC(
-  MMB_Homocedastico,
-  MMB_Heterocedastico
-)
 
-BIC(
-  MMB_Homocedastico,
-  MMB_Heterocedastico
-)
-
-# Resultados del modelo alternativo
-summary(MMB_Heterocedastico)
-
-# Diagnóstico de convergencia
-data.frame(
-  Modelo = c(
-    "Homocedastico",
-    "Heterocedastico"
-  ),
-  N = c(
-    nobs(MMB_Homocedastico),
-    nobs(MMB_Heterocedastico)
-  ),
-  Convergencia = c(
-    MMB_Homocedastico$fit$convergence,
-    MMB_Heterocedastico$fit$convergence
-  ),
-  Hessiano_Positivo = c(
-    MMB_Homocedastico$sdr$pdHess,
-    MMB_Heterocedastico$sdr$pdHess
-  )
-)
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Gráficos del modelo homocedástico
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *09.15. Gráficos de diagnóstico de sensibilidad a la heterocedasticidad*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ggplot2::ggsave(
   "Residuos_Bitacora_Homocedastico.png",
-  plot = graficar_residuos_mixtos(
-    diagnostico_MMB,
-    "Varianza constante"
-  ),
+  path = ruta_figuras,
+  plot = graficar_residuos_mixtos(diagnostico_MMB_Homo, "Varianza constante"),
   width = 7, height = 5, dpi = 300,
   bg = "white"
 )
 
 ggplot2::ggsave(
   "Escala_Bitacora_Homocedastico.png",
-  plot = graficar_escala_localizacion(
-    diagnostico_MMB,
-    "Varianza constante"
-  ),
+  path = ruta_figuras,
+  plot = graficar_escala_localizacion(diagnostico_MMB_Homo, "Varianza constante"),
   width = 7, height = 5, dpi = 300,
   bg = "white"
 )
@@ -4012,28 +5024,22 @@ ggplot2::ggsave(
 
 ggplot2::ggsave(
   "Residuos_Bitacora_Heterocedastico.png",
-  plot = graficar_residuos_mixtos(
-    diagnostico_MMB_Hetero,
-    "Varianza no constante"
-  ),
+  path = ruta_figuras,
+  plot = graficar_residuos_mixtos(diagnostico_MMB_Hetero, "Varianza no constante"),
   width = 7, height = 5, dpi = 300,
   bg = "white"
 )
 
 ggplot2::ggsave(
   "Escala_Bitacora_Heterocedastico.png",
-  plot = graficar_escala_localizacion(
-    diagnostico_MMB_Hetero,
-    "Varianza no constante"
-  ),
+  path = ruta_figuras,
+  plot = graficar_escala_localizacion(diagnostico_MMB_Hetero, "Varianza no constante"),
   width = 7, height = 5, dpi = 300,
   bg = "white"
 )
 
-# graficos de modelo mixto y boostrap----
-
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Gráficos de diagnóstico de modelos mixtos
+#' *09.16. Gráficos de residuos de los modelos mixtos seleccionados*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 library(ggplot2)
@@ -4085,7 +5091,7 @@ Residuos_MME
 Residuos_MMB
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Gráficos Q-Q de los modelos mixtos
+#' *09.17. Gráficos Q-Q de los modelos mixtos seleccionados*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 grafico_qq_mixto <- function(modelo, titulo) {
@@ -4127,7 +5133,7 @@ QQ_MME
 QQ_MMB
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Gráfico de coeficientes - Encuesta SCT
+#' *09.18. Gráfico de coeficientes del modelo Encuesta--SCT*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 etiquetas_variables <- c(
@@ -4211,7 +5217,7 @@ Coeficientes_MME <- ggplot(
 Coeficientes_MME
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Gráfico de coeficientes - Bitácora SCT
+#' *09.19. Gráfico de coeficientes del modelo Bitácora--SCT*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 IC_Wald_MMB <- confint(
@@ -4289,7 +5295,11 @@ graficos_mixtos <- list(
 )
 
 dir.create(
-  "Graficos_Modelos_Mixtos",
+  file.path(
+    ruta_figuras,
+    "Graficos_Modelos_Mixtos"
+  ),
+  recursive = TRUE,
   showWarnings = FALSE
 )
 
@@ -4301,6 +5311,7 @@ for (nombre in names(graficos_mixtos)) {
       nombre,
       ".png"
     ),
+    path = ruta_figuras,
     plot = graficos_mixtos[[nombre]],
     width = 9,
     height = 5,
@@ -4310,736 +5321,17 @@ for (nombre in names(graficos_mixtos)) {
   )
 }
 
-# Sesgo ----
 
-# tabla_descriptiva$RespondioBitacora <-
-#   !is.na(tabla_descriptiva$Carga_Declarada_Bitacora)
-
-# Generación de tabla para ver el sesgo
-
-sesgo_estudiantes <- tabla_completa_2 |>
-  dplyr::group_by(ID) |>
-  dplyr::summarise(
-    
-    RespondioBitacora = any(
-      !is.na(Carga_Declarada_Bitacora)
-    ),
-    
-    Nota_Promedio = mean(Nota, na.rm = TRUE),
-    
-    Carga_Percibida_Promedio =
-      mean(Carga_Percibida_Encuesta, na.rm = TRUE),
-    
-    Dificultad_Promedio =
-      mean(Dificultad_Percibida_Encuesta, na.rm = TRUE),
-    
-    Importancia_Promedio =
-      mean(Importancia_Percibida_Encuesta, na.rm = TRUE),
-    
-    Motivacion_Promedio =
-      mean(Motivacion_Percibida_Encuesta, na.rm = TRUE),
-    
-    Dedicacion_Rendimiento_Promedio =
-      mean(Dedicacion_Rendimiento_Encuesta, na.rm = TRUE),
-    
-    Carrera = dplyr::first(Carrera),
-    Nivel = dplyr::first(Nivel),
-    
-    Semestre_Abrumador = dplyr::first(Semestre_Abrumador),
-    Tiempo_Insuficiente = dplyr::first(Tiempo_Insuficiente),
-    Estres_percibido = dplyr::first(Estres_percibido),
-    
-    Factor_Salud = dplyr::first(Factor_Salud),
-    Responsabilidad_Financiera = dplyr::first(Responsabilidad_Financiera),
-    Responsabilidad_Cuidado = dplyr::first(Responsabilidad_Cuidado),
-    Factor_Viaje = dplyr::first(Factor_Viaje),
-    Factor_Financiamiento = dplyr::first(Factor_Financiamiento),
-    Factor_Establecimiento_Escolar =
-      dplyr::first(Factor_Establecimiento_Escolar),
-    
-    .groups = "drop"
-  ) |>
-  dplyr::mutate(
-    dplyr::across(
-      c(
-        Nota_Promedio,
-        Carga_Percibida_Promedio,
-        Dificultad_Promedio,
-        Importancia_Promedio,
-        Motivacion_Promedio,
-        Dedicacion_Rendimiento_Promedio
-      ),
-      ~ dplyr::if_else(is.nan(.x), NA_real_, .x)
-    )
-  )
-
-nrow(sesgo_estudiantes)
-
-table(sesgo_estudiantes$RespondioBitacora)
-
-sesgo_estudiantes |>
-  summarise(
-    NA_Nota = sum(is.na(Nota_Promedio)),
-    NA_Carga = sum(is.na(Carga_Percibida_Promedio)),
-    NA_Dificultad = sum(is.na(Dificultad_Promedio)),
-    NA_Importancia = sum(is.na(Importancia_Promedio)),
-    NA_Motivacion = sum(is.na(Motivacion_Promedio)),
-    NA_Dedicacion = sum(is.na(Dedicacion_Rendimiento_Promedio))
-  )
+# 10. Modelos predictivos ====
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Pruebas de posible sesgo de selección*
+#' *10.1. Configuración de los métodos predictivos*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# Variables categóricas
-variables_categoricas <- c(
-  "Carrera",
-  "Nivel",
-  "Factor_Salud",
-  "Responsabilidad_Financiera",
-  "Responsabilidad_Cuidado",
-  "Factor_Viaje",
-  "Factor_Financiamiento",
-  "Factor_Establecimiento_Escolar"
-)
+# Definición de los métodos de regresión evaluados
+# y de aquellos que requieren preprocesamiento
+# mediante centrado y escalado de los predictores.
 
-# Variables cuantitativas y ordinales
-variables_ordinales <- c(
-  "Nota_Promedio",
-  "Carga_Percibida_Promedio",
-  "Dificultad_Promedio",
-  "Importancia_Promedio",
-  "Motivacion_Promedio",
-  "Dedicacion_Rendimiento_Promedio",
-  "Semestre_Abrumador",
-  "Tiempo_Insuficiente",
-  "Estres_percibido"
-)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Prueba exacta de Fisher*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-resultados_fisher <- lapply(
-  variables_categoricas,
-  function(variable) {
-    
-    set.seed(10403)
-    
-    datos <- sesgo_estudiantes |>
-      dplyr::select(
-        RespondioBitacora,
-        dplyr::all_of(variable)
-      ) |>
-      tidyr::drop_na()
-    
-    tabla <- table(
-      datos[[variable]],
-      datos$RespondioBitacora
-    )
-    
-    prueba <- fisher.test(
-      tabla,
-      simulate.p.value = TRUE,
-      B = 100000
-    )
-    
-    data.frame(
-      Variable = variable,
-      N = nrow(datos),
-      P_value = prueba$p.value
-    )
-  }
-) |>
-  dplyr::bind_rows()
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Prueba de Wilcoxon*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-resultados_wilcox <- lapply(
-  variables_ordinales,
-  function(variable) {
-    
-    set.seed(10403)
-    
-    datos <- sesgo_estudiantes |>
-      dplyr::select(
-        RespondioBitacora,
-        dplyr::all_of(variable)
-      ) |>
-      tidyr::drop_na()
-    
-    prueba <- wilcox.test(
-      datos[[variable]] ~
-        datos$RespondioBitacora,
-      exact = FALSE
-    )
-    
-    data.frame(
-      Variable = variable,
-      N = nrow(datos),
-      P_value = prueba$p.value
-    )
-  }
-) |>
-  dplyr::bind_rows()
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Unión de resultados y ajuste BH*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-resultados_sesgo <- bind_rows(
-  resultados_fisher |>
-    mutate(Prueba = "Fisher"),
-  
-  resultados_wilcox |>
-    mutate(Prueba = "Wilcoxon")
-) |>
-  mutate(
-    P_ajustado = p.adjust(
-      P_value,
-      method = "BH"
-    )
-  ) |>
-  select(
-    Variable,
-    Prueba,
-    N,
-    P_value,
-    P_ajustado
-  )
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Resultados*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-resultados_sesgo
-nombres_sesgo <- names(sesgo_estudiantes)
-
-
-
-save(
-  nombres_sesgo,
-  resultados_sesgo,
-  file = "Sesgo_Encontrado.RData"
-)
-
-# Sensibilidad de las semanas ----
-
-
-datos_denominador_modelo <- tabla_sensibilidad_denominador |>
-  dplyr::select(
-    ID,
-    Asignatura,
-    Dif_Bitacora_17,
-    Dif_Bitacora_18,
-    Dif_Bitacora_20,
-    Dif_Bitacora_22
-  ) |>
-  tidyr::pivot_longer(
-    cols = dplyr::starts_with("Dif_Bitacora_"),
-    names_to = "Semanas",
-    names_prefix = "Dif_Bitacora_",
-    values_to = "Discrepancia"
-  ) |>
-  dplyr::mutate(
-    Semanas = factor(Semanas, levels = c("17", "18", "20", "22")),
-    ID = factor(ID),
-    Asignatura = factor(Asignatura),
-    ID_Asignatura = interaction(ID, Asignatura, drop = TRUE)
-  )
-
-#Ajustamos el modelo
-MMB_Sensibilidad_Denominador <- lmer(
-  Discrepancia ~
-    0 + Semanas +
-    (1 | ID) +
-    (1 | Asignatura) +
-    (1 | ID_Asignatura),
-  data = datos_denominador_modelo,
-  REML = FALSE
-)
-
-emmeans::emmeans(
-  MMB_Sensibilidad_Denominador,
-  ~ Semanas
-)
-
-# Datos de estudiantes con 3 semanas de actividad
-
-datos_3semanas_modelo <- tabla_sensibilidad_3semanas |>
-  dplyr::select(
-    ID,
-    Asignatura,
-    Dif_Bitacora_17,
-    Dif_Bitacora_18,
-    Dif_Bitacora_20,
-    Dif_Bitacora_22
-  ) |>
-  tidyr::pivot_longer(
-    cols = dplyr::starts_with("Dif_Bitacora_"),
-    names_to = "Semanas",
-    names_prefix = "Dif_Bitacora_",
-    values_to = "Discrepancia"
-  ) |>
-  dplyr::mutate(
-    Semanas = factor(Semanas, levels = c("17", "18", "20", "22")),
-    ID = factor(ID),
-    Asignatura = factor(Asignatura),
-    ID_Asignatura = interaction(ID, Asignatura, drop = TRUE)
-  )
-
-MMB_Sensibilidad_3semanas <- lmer(
-  Discrepancia ~
-    0 + Semanas +
-    (1 | ID) +
-    (1 | Asignatura) +
-    (1 | ID_Asignatura),
-  data = datos_3semanas_modelo,
-  REML = FALSE
-)
-
-summary(MMB_Sensibilidad_3semanas)
-
-emmeans::emmeans(
-  MMB_Sensibilidad_3semanas,
-  ~ Semanas
-)
-
-# Sensibilidad de los estudiantes
-
-datos_denominador_modelo <- tabla_sensibilidad_denominador |>
-  dplyr::select(
-    ID,
-    Asignatura,
-    Dif_Bitacora_17,
-    Dif_Bitacora_18,
-    Dif_Bitacora_20,
-    Dif_Bitacora_22
-  ) |>
-  tidyr::pivot_longer(
-    cols = dplyr::starts_with("Dif_Bitacora_"),
-    names_to = "Semanas",
-    names_prefix = "Dif_Bitacora_",
-    values_to = "Discrepancia"
-  ) |>
-  dplyr::mutate(
-    Semanas = factor(Semanas, levels = c("17", "18", "20", "22")),
-    ID = factor(ID),
-    Asignatura = factor(Asignatura),
-    ID_Asignatura = interaction(ID, Asignatura, drop = TRUE)
-  )
-
-MMB_Sensibilidad_Denominador <- lmer(
-  Discrepancia ~
-    0 + Semanas +
-    (1 | ID) +
-    (1 | Asignatura) +
-    (1 | ID_Asignatura),
-  data = datos_denominador_modelo,
-  REML = FALSE
-)
-
-summary(MMB_Sensibilidad_Denominador)
-
-emmeans::emmeans(
-  MMB_Sensibilidad_Denominador,
-  ~ Semanas
-)
-
-# Resultados
-
-resultados_3semanas <- as.data.frame(
-  emmeans::emmeans(MMB_Sensibilidad_3semanas, ~ Semanas)
-) |>
-  dplyr::mutate(Escenario = "Al menos 3 semanas")
-
-resultados_denominador <- as.data.frame(
-  emmeans::emmeans(MMB_Sensibilidad_Denominador, ~ Semanas)
-) |>
-  dplyr::mutate(Escenario = "Denominador por estudiante")
-
-resultados_sensibilidad <- dplyr::bind_rows(
-  resultados_3semanas,
-  resultados_denominador
-)
-
-resultados_sensibilidad
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Intervalos de confianza de los análisis
-# complementarios de sensibilidad
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-preparar_datos_sensibilidad <- function(tabla) {
-  
-  tabla |>
-    dplyr::select(
-      ID,
-      Asignatura,
-      Dif_Bitacora_17,
-      Dif_Bitacora_18,
-      Dif_Bitacora_20,
-      Dif_Bitacora_22
-    ) |>
-    tidyr::pivot_longer(
-      cols = dplyr::starts_with("Dif_Bitacora_"),
-      names_to = "Semanas",
-      names_prefix = "Dif_Bitacora_",
-      values_to = "Discrepancia"
-    ) |>
-    dplyr::mutate(
-      Semanas = factor(
-        Semanas,
-        levels = c("17", "18", "20", "22")
-      ),
-      ID = factor(ID),
-      Asignatura = factor(Asignatura)
-    ) |>
-    tidyr::drop_na(ID, Asignatura, Discrepancia)
-  
-}
-
-# Datos con al menos 3 semanas registradas
-
-datos_3semanas_modelo <- preparar_datos_sensibilidad(
-  tabla_sensibilidad_3semanas
-)
-
-# Datos con denominador alternativo
-
-datos_denominador_modelo <- preparar_datos_sensibilidad(
-  tabla_sensibilidad_denominador
-)
-
-# Separación por número de semanas
-
-datos_por_escenario_3semanas <- split(
-  datos_3semanas_modelo,
-  datos_3semanas_modelo$Semanas
-)
-
-datos_por_escenario_denominador <- split(
-  datos_denominador_modelo,
-  datos_denominador_modelo$Semanas
-)
-
-# Comprobación del número de observaciones
-
-sapply(datos_por_escenario_3semanas, nrow)
-
-sapply(datos_por_escenario_denominador, nrow)
-
-# Función para ajustar un modelo por escenario
-
-ajustar_modelos_sensibilidad <- function(
-    datos,
-    incluir_asignatura = FALSE
-) {
-  
-  formula_modelo <- if (incluir_asignatura) {
-    
-    Discrepancia ~ 1 + (1 | ID) + (1 | Asignatura)
-    
-  } else {
-    
-    Discrepancia ~ 1 + (1 | ID)
-    
-  }
-  
-  lapply(datos, function(datos_escenario) {
-    
-    lme4::lmer(
-      formula_modelo,
-      data = datos_escenario,
-      REML = TRUE
-    )
-    
-  })
-  
-}
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Sensibilidad: al menos 3 semanas
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-# Intercepto aleatorio por estudiante
-
-modelos_3semanas_ID <- ajustar_modelos_sensibilidad(
-  datos_por_escenario_3semanas,
-  incluir_asignatura = FALSE
-)
-
-# Interceptos aleatorios por estudiante y asignatura
-
-modelos_3semanas_ID_Asignatura <- ajustar_modelos_sensibilidad(
-  datos_por_escenario_3semanas,
-  incluir_asignatura = TRUE
-)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Sensibilidad: denominador alternativo
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-# Intercepto aleatorio por estudiante
-
-modelos_denominador_ID <- ajustar_modelos_sensibilidad(
-  datos_por_escenario_denominador,
-  incluir_asignatura = FALSE
-)
-
-# Interceptos aleatorios por estudiante y asignatura
-
-modelos_denominador_ID_Asignatura <- ajustar_modelos_sensibilidad(
-  datos_por_escenario_denominador,
-  incluir_asignatura = TRUE
-)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Evaluación de los modelos de sensibilidad
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-diagnosticar_modelos_sensibilidad <- function(
-    modelos_ID,
-    modelos_ID_Asignatura,
-    escenario
-) {
-  
-  tibble::tibble(
-    Escenario = escenario,
-    
-    Semanas = as.numeric(names(modelos_ID)),
-    
-    Singular_ID = sapply(
-      modelos_ID,
-      lme4::isSingular
-    ),
-    
-    Singular_ID_Asignatura = sapply(
-      modelos_ID_Asignatura,
-      lme4::isSingular
-    ),
-    
-    AIC_ID = sapply(
-      modelos_ID,
-      AIC
-    ),
-    
-    AIC_ID_Asignatura = sapply(
-      modelos_ID_Asignatura,
-      AIC
-    ),
-    
-    Diferencia_AIC = AIC_ID - AIC_ID_Asignatura
-  )
-  
-}
-
-# Diagnóstico: cobertura temporal
-
-diagnostico_3semanas <- diagnosticar_modelos_sensibilidad(
-  modelos_3semanas_ID,
-  modelos_3semanas_ID_Asignatura,
-  "Al menos 3 semanas"
-)
-
-# Diagnóstico: denominador alternativo
-
-diagnostico_denominador <- diagnosticar_modelos_sensibilidad(
-  modelos_denominador_ID,
-  modelos_denominador_ID_Asignatura,
-  "Denominador por estudiante"
-)
-
-# Integración de los diagnósticos
-
-diagnostico_sensibilidad <- dplyr::bind_rows(
-  diagnostico_3semanas,
-  diagnostico_denominador
-)
-
-print(diagnostico_sensibilidad, width = Inf)
-
-# Componentes de varianza: cobertura temporal
-
-lapply(
-  modelos_3semanas_ID_Asignatura,
-  function(m) {
-    as.data.frame(lme4::VarCorr(m))
-  }
-)
-
-# Componentes de varianza: denominador alternativo
-
-lapply(
-  modelos_denominador_ID_Asignatura,
-  function(m) {
-    as.data.frame(lme4::VarCorr(m))
-  }
-)
-
-# Resultados con intercepto por estudiante
-
-resultados_3semanas_ID <- obtener_ic_sensibilidad(
-  modelos_3semanas_ID,
-  datos_por_escenario_3semanas
-)
-
-# Resultados con interceptos por estudiante y asignatura
-
-resultados_3semanas_ID_Asignatura <- obtener_ic_sensibilidad(
-  modelos_3semanas_ID_Asignatura,
-  datos_por_escenario_3semanas
-)
-
-# Resultados con intercepto por estudiante
-
-resultados_denominador_ID <- obtener_ic_sensibilidad(
-  modelos_denominador_ID,
-  datos_por_escenario_denominador
-)
-
-# Resultados con interceptos por estudiante y asignatura
-
-resultados_denominador_ID_Asignatura <- obtener_ic_sensibilidad(
-  modelos_denominador_ID_Asignatura,
-  datos_por_escenario_denominador
-)
-
-# Resultados: intercepto por estudiante
-
-resultados_sensibilidad_ID <- dplyr::bind_rows(
-  
-  resultados_3semanas_ID |>
-    dplyr::mutate(
-      Escenario = "Al menos 3 semanas"
-    ),
-  
-  resultados_denominador_ID |>
-    dplyr::mutate(
-      Escenario = "Denominador por estudiante"
-    )
-  
-) |>
-  dplyr::relocate(Escenario)
-
-
-# Resultados: interceptos por estudiante y asignatura
-
-resultados_sensibilidad_ID_Asignatura <- dplyr::bind_rows(
-  
-  resultados_3semanas_ID_Asignatura |>
-    dplyr::mutate(
-      Escenario = "Al menos 3 semanas"
-    ),
-  
-  resultados_denominador_ID_Asignatura |>
-    dplyr::mutate(
-      Escenario = "Denominador por estudiante"
-    )
-  
-) |>
-  dplyr::relocate(Escenario)
-
-
-# Mostrar resultados
-
-print(resultados_sensibilidad_ID, width = Inf)
-
-print(resultados_sensibilidad_ID_Asignatura, width = Inf)
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Selección definitiva de los modelos
-# de sensibilidad
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-# Muestra completa
-
-modelos_ic_bitacora_final <- modelos_ic_bitacora_ID_Asignatura
-
-resultados_ic_bitacora <- resultados_ic_bitacora_ID_Asignatura
-
-
-# Cobertura de al menos 3 semanas
-
-modelos_3semanas_final <- modelos_3semanas_ID_Asignatura
-
-resultados_3semanas <- resultados_3semanas_ID_Asignatura
-
-
-# Denominador alternativo
-
-modelos_denominador_final <- modelos_denominador_ID_Asignatura
-
-resultados_denominador <- resultados_denominador_ID_Asignatura
-
-
-# Resultados complementarios definitivos
-
-resultados_sensibilidad <- resultados_sensibilidad_ID_Asignatura
-
-# Consolidación de los análisis de sensibilidad
-
-resultados_sensibilidad_final <- dplyr::bind_rows(
-  
-  resultados_ic_bitacora |>
-    dplyr::mutate(
-      Escenario = "Muestra completa"
-    ),
-  
-  resultados_sensibilidad
-  
-) |>
-  dplyr::relocate(Escenario)
-
-print(
-  resultados_sensibilidad_final,
-  width = Inf,
-  n = Inf
-)
-
-# Comprobación final de los modelos seleccionados
-
-modelos_sensibilidad_final <- list(
-  Completa = modelos_ic_bitacora_final,
-  Cobertura = modelos_3semanas_final,
-  Denominador = modelos_denominador_final
-)
-
-diagnostico_final_sensibilidad <- purrr::imap_dfr(modelos_sensibilidad_final, function(modelos, escenario) {
-    
-    purrr::imap_dfr(modelos, function(m, semanas) {
-      
-      varianzas <- as.data.frame(lme4::VarCorr(m))
-      
-      tibble::tibble(
-        Escenario = escenario,
-        Semanas = as.numeric(semanas),
-        N = stats::nobs(m),
-        Singular = lme4::isSingular(m),
-        Convergencia = isTRUE(m@optinfo$conv$opt == 0) &&
-          is.null(m@optinfo$conv$lme4$messages),
-        Var_ID = varianzas$vcov[varianzas$grp == "ID"],
-        Var_Asignatura = varianzas$vcov[
-          varianzas$grp == "Asignatura"
-        ],
-        Var_Residual = sigma(m)^2
-      )
-      
-    })
-    
-  })
-
-print(
-  diagnostico_final_sensibilidad,
-  width = Inf,
-  n = Inf
-)
-
-# Validación Cruzada Datos Previos ====
-
-#' *-----------ENTRENAMIENTO DE LOS MODELOS-----------*
 
 metodos <- c(
   "lm",
@@ -5065,7 +5357,13 @@ modelos_escalados <- c(
     "pcr"
 )
 
-# Función para el entrenamiento de los datos
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.2. Funciones de entrenamiento y evaluación predictiva*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Definición de las métricas de desempeño,
+# configuración de la validación cruzada agrupada
+# por estudiante y entrenamiento de los modelos.
 
 
 metricas_personalizadas <- function(data, lev = NULL, model = NULL) {
@@ -5268,6 +5566,16 @@ evaluar_modelo <- function(datos, objetivos, metodo, control){
     )
   )
 }
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.3. Construcción del modelo de referencia*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# El modelo de referencia utiliza la media de
+# la variable objetivo calculada exclusivamente
+# sobre las observaciones de entrenamiento de
+# cada partición de validación cruzada.
+
 calcular_baseline <- function(datos, objetivo, control){
   
   set.seed(10403)
@@ -5343,6 +5651,15 @@ calcular_baseline <- function(datos, objetivo, control){
   
   resultados
 }
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.4. Recuperación de predicciones y cálculo de métricas de desempeño*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Recuperación de las predicciones correspondientes
+# a los hiperparámetros seleccionados y comparación
+# del desempeño predictivo con el modelo de referencia.
+
 recuperar_predicciones <- function(resultado, datos, objetivo) {
   
   modelo <- resultado$algoritmo
@@ -5585,6 +5902,18 @@ comparar_modelos_corregidos <- function(resultados, datos, objetivo) {
   ) |>
     dplyr::arrange(RMSE)
 }
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.5. Funciones para evaluar la estabilidad predictiva*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Comparación pareada del RMSE de cada modelo
+# respecto del modelo de referencia dentro
+# de las mismas particiones de validación cruzada.
+#
+# Una diferencia negativa indica un menor RMSE
+# respecto del modelo de referencia.
+
 calcular_diferencias_pareadas <- function(resultado, datos, objetivo) {
   
   predicciones <- recuperar_predicciones(
@@ -5677,11 +6006,15 @@ resumir_diferencias_pareadas <- function(resultados, datos, objetivo) {
   )
 }
 
-#' *-----------MODELAMIENTOS DE LAS CARGAS-----------*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.6. Preparación general de los datos predictivos*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # El algoritmo XGBoost no pudo ser evaluado debido a una incompatibilidad entre la versión del paquete xgboost y la implementación del método xgbTree del paquete caret, produciendo el error ALTLIST classes must provide a Set_elt method. No corresponde a un problema de los datos utilizados, sino a una incompatibilidad entre dependencias del entorno de ejecución.
 
-#' *modelamiento diferencias*
+# Construcción de variables indicadoras para
+# el análisis predictivo de las discrepancias.
+
 tabla_Dif <- dummy_columns(
   tabla_completa_2,
   select_columns = c_dummys,
@@ -5699,12 +6032,9 @@ names(tabla_Dif) <- avreviacion(names(tabla_Dif))
 # remplaza los espacios con "_"
 names(tabla_Dif) <- gsub("\\s+", "_", names(tabla_Dif))
 
-# validación Cruzada verificación Encuesta ----
-
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Comprobación sensibilidad* 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.7. Preparación de los datos predictivos de Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 datos_modelo_encuesta <- dummy_columns(
   tabla_completa_2,
@@ -5713,9 +6043,15 @@ datos_modelo_encuesta <- dummy_columns(
   remove_first_dummy = TRUE
 )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Selección de los datos para los modelos*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.8. Selección de predictores y escenarios de Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Construcción del escenario principal y del
+# escenario de sensibilidad sin las variables
+# perceptivas asociadas a las asignaturas.
+
+
 datos_base_encuesta <- datos_modelo_encuesta |>
   dplyr::select(
     -c(
@@ -5754,13 +6090,20 @@ datos_sensibilidad <- datos_base_encuesta |>
     -Dedicacion_Rendimiento_Encuesta
   )
 
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.9. Configuración de la validación cruzada de Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# Generación de control para la encuesta
+# Generación de particiones agrupadas por estudiante,
+# compartidas entre el escenario principal y el
+# escenario de sensibilidad.
+
+
 control_encuesta <- entrenar_modelo(datos_completo_encuesta)
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revisión encuesta completo*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.10. Entrenamiento del escenario principal de Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 comparacion_Dif_Encuesta <- setNames(
   lapply(
@@ -5782,9 +6125,9 @@ comparacion_corregida_encuesta <-
     objetivo = "Dif_Encuesta"
   )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revisión encuesta sensibilidad*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.11. Entrenamiento del escenario de sensibilidad de Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 comparacion_Dif_Encuesta_sensibilidad <- setNames(
   lapply(
@@ -5806,15 +6149,15 @@ comparacion_corregida_sensibilidad_encuesta <-
     objetivo = "Dif_Encuesta"
   )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Entrega comparación encuesta*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.12. Resultados del desempeño predictivo de Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 comparacion_corregida_encuesta
 comparacion_corregida_sensibilidad_encuesta
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Estabilidad predictiva Encuesta--SCT*
+#' *10.13. Evaluación de la estabilidad predictiva de Encuesta--SCT*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 estabilidad_encuesta <- resumir_diferencias_pareadas(
@@ -5860,12 +6203,9 @@ comprobar_particiones(
   estabilidad_sensibilidad_encuesta
 )
 
-# validación Cruzada verificación Bitácora ----
-
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Comprobación sensibilidad* 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.14. Preparación de los datos predictivos de Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 datos_modelo_bitacora <- dummy_columns(
   tabla_completa_2,
@@ -5874,9 +6214,14 @@ datos_modelo_bitacora <- dummy_columns(
   remove_first_dummy = TRUE
 )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Selección de los datos para los modelos*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.15. Selección de predictores y escenarios de Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Construcción del escenario principal y del
+# escenario de sensibilidad sin las variables
+# indicadoras correspondientes a las asignaturas.
+
 datos_base_bitacora <- datos_modelo_bitacora |>
   dplyr::select(
     -c(
@@ -5906,12 +6251,20 @@ datos_sensibilidad_bitacora <- datos_completo_bitacora |>
     -dplyr::starts_with("Asignatura_")
   )
 
-# Generación de control para la bitacora
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.16. Configuración de la validación cruzada de Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Generación de particiones agrupadas por estudiante,
+# compartidas entre el escenario principal y el
+# escenario de sensibilidad.
+
+
 control_bitacora <- entrenar_modelo(datos_completo_bitacora)
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revisión bitacora completo*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.17. Entrenamiento del escenario principal de Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 comparacion_Dif_Bitacora <- setNames(
   lapply(
@@ -5933,9 +6286,9 @@ comparacion_corregida_bitacora <-
     objetivo = "Dif_Bitacora"
   )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Revisión encuesta sensibilidad*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.18. Entrenamiento del escenario de sensibilidad de Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 comparacion_Dif_Bitacora_sensibilidad <- setNames(
   lapply(
@@ -5958,15 +6311,15 @@ comparacion_corregida_sensibilidad_bitacora <-
   )
 
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Entrega comparación bitacora*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.19. Resultados del desempeño predictivo de Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 comparacion_corregida_bitacora
 comparacion_corregida_sensibilidad_bitacora
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Estabilidad predictiva Bitácora--SCT*
+#' *10.20. Evaluación de la estabilidad predictiva de Bitácora--SCT*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 estabilidad_bitacora <- resumir_diferencias_pareadas(
@@ -5992,7 +6345,12 @@ comprobar_particiones(
   estabilidad_sensibilidad_bitacora
 )
 
-# Verificación de los índices de las particiones
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.21. Verificación de las particiones de validación cruzada*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Comprobación de que los modelos utilizan las
+# particiones definidas para cada comparación.
 
 verificar_indices <- function(resultados, control) {
   
@@ -6029,7 +6387,7 @@ verificar_indices(
 )
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Resumen general de estabilidad predictiva*
+#' *10.22. Consolidación de los resultados de estabilidad predictiva*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 tabla_estabilidad_predictiva <- dplyr::bind_rows(
@@ -6067,10 +6425,8 @@ print(
   width = Inf
 )
 
-# Entrega validación cruzada
-
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Entrega de resultados corregidos
+#' *10.23. Presentación de los resultados predictivos definitivos*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 comparacion_corregida_encuesta
@@ -6083,8 +6439,12 @@ comparacion_corregida_sensibilidad_bitacora
 
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Verificación de los predictores
+#' *10.24. Verificación de predictores y número de particiones*
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Revisión de las variables utilizadas en cada
+# escenario, exclusión del identificador como
+# predictor y número efectivo de particiones.
 
 names(datos_completo_encuesta)
 
@@ -6102,9 +6462,14 @@ length(control_encuesta$index)
 
 length(control_bitacora$index)
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Función para gráficos de desempeño predictivo*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.25. Función para gráficos de desempeño predictivo*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Representación del RMSE medio y su desviación
+# estándar entre particiones, junto con el RMSE
+# medio del modelo de referencia.
+
 
 graficar_prediccion <- function(
     tabla_completa,
@@ -6202,9 +6567,9 @@ graficar_prediccion <- function(
     )
 }
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *RMSE medio del modelo de referencia*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.26. Cálculo del RMSE medio del modelo de referencia*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 calcular_referencia_media <- function(
     resultado,
@@ -6244,9 +6609,9 @@ referencia_media_bitacora <- calcular_referencia_media(
   "Dif_Bitacora"
 )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Gráfico de predicción Encuesta--SCT*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.27. Gráfico de desempeño predictivo de Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 grafico_rmse_encuesta <- graficar_prediccion(
   
@@ -6265,9 +6630,9 @@ grafico_rmse_encuesta <- graficar_prediccion(
 
 grafico_rmse_encuesta
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Gráfico de predicción Bitácora--SCT*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.28. Gráfico de desempeño predictivo de Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 grafico_rmse_bitacora <- graficar_prediccion(
   
@@ -6286,12 +6651,13 @@ grafico_rmse_bitacora <- graficar_prediccion(
 
 grafico_rmse_bitacora
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Guardar gráficos de predicción*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *10.29. Almacenamiento de las figuras de desempeño predictivo*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ggsave(
   filename = "Prediccion_Encuesta.png",
+  path = ruta_figuras,
   plot = grafico_rmse_encuesta,
   width = 9,
   height = 7,
@@ -6302,6 +6668,7 @@ ggsave(
 
 ggsave(
   filename = "Prediccion_Bitacora.png",
+  path = ruta_figuras,
   plot = grafico_rmse_bitacora,
   width = 9,
   height = 7,
@@ -6310,7 +6677,15 @@ ggsave(
   bg = "white"
 )
 
-# Cluster ====
+# 11. Análisis de la variabilidad de las discrepancias por estudiante ====
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.1. Construcción de indicadores por estudiante*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Resumen de las discrepancias entre asignaturas
+# mediante indicadores de dirección, magnitud,
+# dispersión y cobertura de la información.
 
 
 set.seed(10403)
@@ -6348,26 +6723,36 @@ tabla_cluster <- tabla_completa_2 |>
     N_Bitacora = sum(!is.na(Dif_Bitacora)),
     
     # Características de la carga estimada mediante SCT
-    SCT_Total = sum(
-      Carga_academica_efectiva,
-      na.rm = TRUE
-    ) * 18 / 30,
+    
+    SCT_Total = round(
+      sum(
+        Carga_academica_efectiva,
+        na.rm = TRUE
+      ) * semanas_principal / horas_por_sct,
+      8
+    ),
     
     SCT_Media = media_segura(
       Carga_academica_efectiva
-    ) * 18 / 30,
+    ) * semanas_principal / horas_por_sct,
     
     SCT_SD = sd_segura(
       Carga_academica_efectiva
-    ) * 18 / 30,
+    ) * semanas_principal / horas_por_sct,
     
-    SCT_Min = min_seguro(
-      Carga_academica_efectiva
-    ) * 18 / 30,
+    SCT_Min = round(
+      min_seguro(
+        Carga_academica_efectiva
+      ) * semanas_principal / horas_por_sct,
+      8
+    ),
     
-    SCT_Max = max_seguro(
-      Carga_academica_efectiva
-    ) * 18 / 30,
+    SCT_Max = round(
+      max_seguro(
+        Carga_academica_efectiva
+      ) * semanas_principal / horas_por_sct,
+      8
+    ),
     
     N_SCT = sum(!is.na(Carga_academica_efectiva)),
     
@@ -6378,9 +6763,14 @@ tabla_cluster <- tabla_completa_2 |>
     Cobertura_Bitacora = N_Bitacora / N_Asignaturas
   )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Cobertura*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.2. Evaluación de la cobertura de las fuentes de información*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación de la proporción de asignaturas
+# con información de encuesta y bitácora
+# para cada estudiante.
+
 
 cobertura_encuesta <- tabla_cluster |>
   dplyr::summarise(
@@ -6400,9 +6790,9 @@ cobertura_bitacora <- tabla_cluster |>
     Cobertura_60 = sum(Cobertura_Bitacora >= 0.60)
   )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Verificación de la información por estudiante*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.3. Verificación de la información académica por estudiante*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 tabla_cluster |>
   dplyr::summarise(
@@ -6429,9 +6819,13 @@ tabla_cluster |>
 tabla_cluster |>
   dplyr::count(SCT_Total)
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Datos para el análisis de variabilidad*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.4. Selección de estudiantes para el análisis de variabilidad*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Selección de estudiantes con información
+# suficiente para calcular la variabilidad
+# de las discrepancias entre asignaturas.
 
 # Encuesta: análisis continuo de la variabilidad
 
@@ -6452,8 +6846,12 @@ variabilidad_bitacora <- tabla_cluster |>
     is.finite(Dif_Bitacora_SD)
   )
 
-# Datos para evaluar la estructura de agrupamiento
-# exclusivamente en Bitácora
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.5. Preparación de los datos para evaluar posibles agrupamientos*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación exploratoria de la existencia de
+# una estructura de agrupamiento en Bitácora--SCT.
 
 cluster_bitacora <- variabilidad_bitacora |>
   dplyr::select(
@@ -6477,9 +6875,13 @@ nrow(variabilidad_bitacora)
 
 summary(datos_cluster_bitacora)
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Distribución de la variabilidad de Encuesta--SCT*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.6. Distribución de la variabilidad de Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Descripción de la variabilidad de las discrepancias
+# y su distribución según la cantidad de asignaturas
+# y los créditos SCT cursados.
 
 resumen_variabilidad_encuesta <- variabilidad_encuesta |>
   dplyr::summarise(
@@ -6529,9 +6931,14 @@ resumen_variabilidad_sct <- variabilidad_encuesta |>
 resumen_variabilidad_sct
 
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Relación de la variabilidad con asignaturas y SCT*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.7. Asociación de la variabilidad con características estructurales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación de las asociaciones entre la
+# variabilidad de las discrepancias y las
+# características de la carga curricular.
+
 
 variables_estructura <- c(
   "N_Asignaturas",
@@ -6606,9 +7013,15 @@ cor_estructura <- datos_estructura_encuesta |>
 
 cor_estructura
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Modelo de características estructurales*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.8. Modelos de variabilidad según características estructurales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Ajuste de modelos de regresión lineal para
+# evaluar la relación entre la variabilidad
+# de las discrepancias y las características
+# estructurales de la carga académica.
+
 
 modelo_estructura_encuesta <- lm(
   Dif_Encuesta_SD ~
@@ -6639,9 +7052,9 @@ confint(modelo_estructura_encuesta_log)
 
 car::vif(modelo_estructura_encuesta_log)
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Redundancia*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.9. Evaluación de la redundancia entre indicadores de Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 redunduancia_bitacora <- cor(
   cluster_bitacora |>
@@ -6650,9 +7063,13 @@ redunduancia_bitacora <- cor(
   method = "spearman"
 )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Visualización del valor K*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.10. Evaluación de posibles agrupamientos mediante la silueta*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación exploratoria de la estructura de
+# agrupamiento mediante PAM y el coeficiente
+# medio de silueta.
 
 evaluar_k <- function(datos, max_k = 6){
   
@@ -6687,15 +7104,17 @@ evaluar_k <- function(datos, max_k = 6){
   
 }
 
-
-
 k_bitacora <- evaluar_k( datos_cluster_bitacora )
 
 k_bitacora
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Evaluación mediante el estadístico Gap*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.11. Evaluación de posibles agrupamientos mediante el estadístico Gap*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación complementaria de la existencia
+# de una estructura de agrupamiento, incluyendo
+# la posibilidad de un único grupo.
 
 set.seed(10403)
 
@@ -6747,9 +7166,9 @@ k_gap_bitacora <- cluster::maxSE(
 
 k_gap_bitacora
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Distribución de las discrepancias de Bitácora--SCT*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.12. Distribución de los indicadores individuales de Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 variables_resumen_bitacora <- c(
   "Dif_Bitacora_Media",
@@ -6788,7 +7207,9 @@ print(
   width = Inf
 )
 
-# entrega cluster ----
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.13. Presentación de los resultados descriptivos y estructurales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Cobertura
 cobertura_encuesta
@@ -6812,11 +7233,12 @@ k_bitacora
 tabla_gap_bitacora
 k_gap_bitacora
 
-# Cluster - Caractarización de los estudiantes ====
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.14. Construcción de las características individuales de los estudiantes*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Valores para la caracterización de los cluster*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Integración de las características académicas,
+# perceptivas y contextuales a nivel de estudiante.
 
 # Datos relacionados a las asignaturas
 variables_asignatura <- tabla_completa_2 |>
@@ -6857,9 +7279,9 @@ caracteristicas_estudiantes <- variables_asignatura |>
     by = "ID"
   )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Caracterización continua de las discrepancias*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.15. Integración de los indicadores de variabilidad y características individuales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 datos_variabilidad_encuesta <-
   variabilidad_encuesta |>
@@ -6878,9 +7300,12 @@ datos_variabilidad_bitacora <-
 dim(datos_variabilidad_encuesta)
 dim(datos_variabilidad_bitacora)
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Asociaciones continuas con características estudiantiles*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.16. Función para evaluar asociaciones con características estudiantiles*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Estimación de correlaciones de Spearman e
+# intervalos de confianza mediante bootstrap.
 
 correlaciones_variabilidad <- function(datos, objetivo, variables, B = 2000) {
   
@@ -6967,11 +7392,9 @@ correlaciones_variabilidad <- function(datos, objetivo, variables, B = 2000) {
     )
 }
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Cluster - Pruebas de los datos*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-#' *Pruebas utilizando Wilcox-Test / Datos Ordinales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.17. Selección de características estudiantiles para el análisis de asociaciones*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 variables_comparar <- c(
   "Nota",
@@ -6985,9 +7408,9 @@ variables_comparar <- c(
   "Semestre_Abrumador"
 )
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Asociaciones continuas Encuesta--SCT*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.18. Asociaciones entre la variabilidad de Encuesta--SCT y las características estudiantiles*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 asociaciones_variabilidad_encuesta <-
   correlaciones_variabilidad(
@@ -6998,9 +7421,12 @@ asociaciones_variabilidad_encuesta <-
 
 asociaciones_variabilidad_encuesta
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Asociaciones continuas Bitácora--SCT*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.19. Asociaciones entre los indicadores de Bitácora--SCT y las características estudiantiles*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación de las asociaciones con la dirección
+# y la variabilidad de las discrepancias.
 
 asociaciones_media_bitacora <-
   correlaciones_variabilidad(
@@ -7032,9 +7458,14 @@ asociaciones_bitacora <- dplyr::bind_rows(
 
 asociaciones_bitacora
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Asociaciones perceptuales ajustadas por estructura SCT*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.20. Asociaciones perceptivas ajustadas por características estructurales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación exploratoria de las asociaciones
+# entre la variabilidad de Encuesta--SCT y las
+# percepciones estudiantiles, controlando las
+# características estructurales de la carga SCT.
 
 modelo_variabilidad_carga <- lm(
   Dif_Encuesta_SD ~
@@ -7062,9 +7493,9 @@ confint(modelo_variabilidad_carga)
 summary(modelo_variabilidad_dificultad)
 confint(modelo_variabilidad_dificultad)
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Resumen de asociaciones perceptuales ajustadas*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.21. Resultados de las asociaciones perceptivas ajustadas*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 asociaciones_perceptuales_ajustadas <- data.frame(
   Variable = c(
@@ -7122,9 +7553,9 @@ asociaciones_perceptuales_ajustadas <- data.frame(
 
 asociaciones_perceptuales_ajustadas
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Diagnóstico de los modelos de variabilidad*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.22. Diagnóstico de los modelos de variabilidad*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 modelos_variabilidad <- list(
   Estructural = modelo_estructura_encuesta,
@@ -7167,9 +7598,14 @@ diagnosticos_variabilidad <- lapply(
 
 diagnosticos_variabilidad
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Sensibilidad mediante errores estándar robustos HC3*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.23. Sensibilidad mediante errores estándar robustos HC3*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación de la sensibilidad de las asociaciones
+# estimadas frente a la heterocedasticidad mediante
+# errores estándar robustos HC3.
+
 
 resultados_robustos_variabilidad <- lapply(
   names(modelos_variabilidad),
@@ -7231,9 +7667,13 @@ asociaciones_perceptuales_robustas <-
 
 asociaciones_perceptuales_robustas
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Sensibilidad a observaciones individuales*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.24. Sensibilidad de los modelos a observaciones individuales*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Evaluación de la estabilidad de los coeficientes
+# mediante la exclusión sucesiva de observaciones.
+
 
 sensibilidad_individual <- function(modelo, variables) {
   
@@ -7332,11 +7772,9 @@ sensibilidad_modelos_variabilidad <-
 
 sensibilidad_modelos_variabilidad
 
-# Generacion de figuras----
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Distribución de la variabilidad Encuesta--SCT*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.25. Gráfico de distribución de la variabilidad de Encuesta--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 graf_dis_encuesta <- ggplot(
   variabilidad_encuesta,
@@ -7379,9 +7817,9 @@ graf_dis_encuesta <- ggplot(
 
 graf_dis_encuesta
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Dirección y variabilidad de Bitácora--SCT*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.26. Gráfico de dirección y variabilidad de Bitácora--SCT*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 graf_dis_bitacora <- ggplot(
   variabilidad_bitacora,
@@ -7411,9 +7849,9 @@ graf_dis_bitacora <- ggplot(
 
 graf_dis_bitacora
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Visualización del estadístico Gap*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.27. Representación gráfica del estadístico Gap*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 graf_gap_bitacora <- ggplot(
   tabla_gap_bitacora,
@@ -7450,9 +7888,53 @@ graf_gap_bitacora <- ggplot(
 
 graf_gap_bitacora
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Discrepancias generales por asignatura*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *11.28. Exportación de los gráficos de variabilidad*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+ggsave(
+  filename = "Variabilidad_Encuesta.png",
+  plot = graf_dis_encuesta,
+  path = ruta_figuras,
+  width = 8,
+  height = 3.5,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+ggsave(
+  filename = "Variabilidad_Bitacora.png",
+  plot = graf_dis_bitacora,
+  path = ruta_figuras,
+  width = 8,
+  height = 5,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+ggsave(
+  filename = "Gap_Bitacora.png",
+  plot = graf_gap_bitacora,
+  path = ruta_figuras,
+  width = 7,
+  height = 5,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+# 12. Análisis descriptivo de las discrepancias por asignatura ====
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' *12.1. Estadísticos descriptivos por asignatura*
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Resumen de las discrepancias Encuesta--SCT y
+# Bitácora--SCT según asignatura, incluyendo
+# cantidad de estudiantes, media, desviación
+# estándar y valores extremos.
 
 resumen_asignatura_encuesta <- tabla_completa_2 |>
   dplyr::filter(
@@ -7487,441 +7969,53 @@ resumen_asignatura_bitacora <- tabla_completa_2 |>
   ) |>
   dplyr::arrange(dplyr::desc(N))
 
-# codigo ----
+# Codigo ---- 
 
 
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Comprobación de las semanas*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Semana_Prueba_Spear <- cor.test(
-  datos_modelo_bitacora$Semanas_Registradas,
-  datos_modelo_bitacora$Dif_Bitacora,
-  method = "spearman",
-  exact = FALSE
-)
-
-Semana_Resumen_MMS<-datos_modelo_bitacora |>
-  group_by(Semanas_Registradas) |>
-  summarise(
-    N = n(),
-    Media_Dif = mean(Dif_Bitacora, na.rm = TRUE),
-    Mediana_Dif = median(Dif_Bitacora, na.rm = TRUE),
-    SD_Dif = sd(Dif_Bitacora, na.rm = TRUE),
-    .groups = "drop"
-  )
-
-ggsave(
-  "Variabilidad_Encuesta.png",
-  plot = graf_dis_encuesta,
-  width = 8,
-  height = 3.5,
-  dpi = 300
-)
-
-ggsave(
-  "Variabilidad_Bitacora.png",
-  plot = graf_dis_bitacora,
-  width = 8,
-  height = 5,
-  dpi = 300
-)
-
-ggsave(
-  "Gap_Bitacora.png",
-  plot = graf_gap_bitacora,
-  width = 7,
-  height = 5,
-  dpi = 300
-)
-
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Exportación de gráficos de variabilidad*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-dir.create("Graficos_Tesis_2_9", showWarnings = FALSE)
-
-ggsave(
-  filename = "Variabilidad_Encuesta.png",
-  plot = graf_dis_encuesta,
-  path = "Graficos_Tesis_2_9",
-  width = 8,
-  height = 3.5,
-  units = "in",
-  dpi = 300,
-  bg = "white"
-)
-
-ggsave(
-  filename = "Variabilidad_Bitacora.png",
-  plot = graf_dis_bitacora,
-  path = "Graficos_Tesis_2_9",
-  width = 8,
-  height = 5,
-  units = "in",
-  dpi = 300,
-  bg = "white"
-)
-
-ggsave(
-  filename = "Gap_Bitacora.png",
-  plot = graf_gap_bitacora,
-  path = "Graficos_Tesis_2_9",
-  width = 7,
-  height = 5,
-  units = "in",
-  dpi = 300,
-  bg = "white"
-)
-
-# Abrir la carpeta de los gráficos en Windows
-shell.exec(normalizePath("Graficos_Tesis_2_9"))
-
-
-# Graficos para el cluster ====
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Grafico de selección K*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-datos_k <- dplyr::bind_rows(
-  k_encuesta |>
-    dplyr::mutate(Fuente = "Encuesta"),
-  
-  k_bitacora |>
-    dplyr::mutate(Fuente = "Bitácora")
-)
-
-grafico_k <- ggplot(
-  datos_k,
-  aes(
-    x = K,
-    y = Silueta,
-    group = Fuente,
-    linetype = Fuente,
-    shape = Fuente
-  )
-) +
-  geom_line() +
-  geom_point(size = 3) +
-  scale_x_continuous(
-    breaks = 2:6
-  ) +
-  labs(
-    x = "Número de clusters (K)",
-    y = "Silueta promedio",
-    title = "Selección del número de clusters"
-  ) +
-  theme_minimal()
-
-grafico_k
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#' *Grafico individuales de K*
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-ggplot(k_encuesta, aes(K, Silueta)) +
-  geom_line() +
-  geom_point(size = 3) +
-  scale_x_continuous(breaks = 2:6) +
-  labs(
-    title = "Selección del número de clusters - Encuesta",
-    x = "Número de clusters (K)",
-    y = "Silueta promedio"
-  ) +
-  theme_minimal()
-
-ggplot(k_bitacora, aes(K, Silueta)) +
-  geom_line() +
-  geom_point(size = 3) +
-  scale_x_continuous(breaks = 2:6) +
-  labs(
-    title = "Selección del número de clusters - Encuesta",
-    x = "Número de clusters (K)",
-    y = "Silueta promedio"
-  ) +
-  theme_minimal()
-
-# P-Value y tamaño de efecto
-
-# tabla_pruebas_bitacora <- pruebas_bitacora |>
-#   dplyr::left_join(
-#     efectos_bitacora,
-#     by = "Variable"
-#   )
-# 
-# tabla_pruebas_encuesta <- pruebas_encuesta |>
-#   dplyr::left_join(
-#     efectos_encuesta,
-#     by = "Variable"
-#   )
-
-
-#' *Gráficos distribución de cluster según carrera*
-
-# Carrera Encuesta
-
-ggplot(
-  tabla_carrera_encuesta,
-  aes(
-    x = Carrera,
-    y = Porcentaje,
-    fill = Cluster
-  )
-) +
-  geom_col() +
-  geom_text(
-    aes(
-      label = paste0(
-        sprintf("%.1f", Porcentaje),
-        "%\n(n=", N, ")"
-      )
-    ),
-    position = position_stack(vjust = 0.5),
-    size = 3.5
-  ) +
-  scale_y_continuous(
-    labels = function(x) paste0(x, "%"),
-    breaks = seq(0, 100, 25),
-    limits = c(0, 100)
-  ) +
-  labs(
-    title = "Distribución de los clusters según carrera - Encuesta",
-    x = "Carrera",
-    y = "Proporción",
-    fill = "Cluster"
-  ) +
-  theme_minimal() +
-  theme(
-    axis.text.x = element_text(
-      angle = 30,
-      hjust = 1,
-      size = 12
-    )
-  )
-
-# Carrera Bitacoras
-
-ggplot(
-  tabla_carrera_bitacora,
-  aes(
-    x = Carrera,
-    y = Porcentaje,
-    fill = Cluster
-  )
-) +
-  geom_col() +
-  geom_text(
-    aes(
-      label = paste0(
-        sprintf("%.1f", Porcentaje),
-        "%\n(n=", N, ")"
-      )
-    ),
-    position = position_stack(vjust = 0.5),
-    size = 3.5
-  ) +
-  scale_y_continuous(
-    labels = function(x) paste0(x, "%"),
-    breaks = seq(0, 100, 25),
-    limits = c(0, 100)
-  ) +
-  labs(
-    title = "Distribución de los clusters según carrera - Bitácora",
-    x = "Carrera",
-    y = "Proporción",
-    fill = "Cluster"
-  ) +
-  theme_minimal() +
-  theme(
-    axis.text.x = element_text(
-      angle = 30,
-      hjust = 1,
-      size = 12
-    )
-  )
-
-#Asignaturas Carreras
-
-asignaturas_extremas_cluster |>
-  dplyr::filter(n >= 2) |>
-  ggplot(
-    aes(
-      x = reorder(Asignatura, n),
-      y = n,
-      fill = Cluster
-    )
-  ) +
-  geom_col(
-    position = "dodge"
-  ) +
-  coord_flip() +
-  labs(
-    title = "Asignaturas asociadas a las mayores discrepancias individuales",
-    x = "Asignatura",
-    y = "Número de estudiantes",
-    fill = "Cluster"
-  ) +
-  theme_minimal()
-
-#Prueba
-
-tabla_asignatura_cluster_bitacora <- asignatura_cluster_bitacora |>
-  dplyr::select(
-    Asignatura,
-    Cluster,
-    N,
-    Media_Dif
-  ) |>
-  tidyr::pivot_wider(
-    names_from = Cluster,
-    values_from = c(N, Media_Dif),
-    names_glue = "{.value}_C{Cluster}"
-  ) |>
-  dplyr::mutate(
-    Diferencia_Clusters =
-      Media_Dif_C2 - Media_Dif_C1
-  ) |>
-  dplyr::arrange(
-    dplyr::desc(abs(Diferencia_Clusters))
-  )
-
-tabla_asignatura_cluster_bitacora <- tabla_asignatura_cluster_bitacora |>
-  dplyr::mutate(
-    N_Total = N_C1 + N_C2,
-    Prop_C1 = N_C1 / N_Total,
-    Prop_C2 = N_C2 / N_Total,
-    Diferencia_Clusters =
-      Media_Dif_C2 - Media_Dif_C1
-  )
-
-tabla_asignatura_cluster_bitacora <- tabla_asignatura_cluster_bitacora |>
-  select(
-    Asignatura,
-    N_Total,
-    N_C1,
-    N_C2,
-    Prop_C1,
-    Prop_C2,
-    Media_Dif_C1,
-    Media_Dif_C2,
-    Diferencia_Clusters
-  )
-
-tabla_asignatura_cluster_bitacora_reducida <-
-  tabla_asignatura_cluster_bitacora |>
-  dplyr::filter(
-    N_C1 >= 3,
-    N_C2 >= 3
-  ) |>
-  dplyr::arrange(
-    dplyr::desc(abs(Diferencia_Clusters))
-  )
-
-tabla_asignatura_cluster_bitacora_reducida
-tabla_asignatura_cluster_bitacora
-
-# Prueba 2
-# 
-# tabla_asignatura_cluster_encuesta <- asignaturas_cluster_encuesta |>
-#   dplyr::select(
-#     Asignatura,
-#     Cluster,
-#     N,
-#     Media_Dif
-#   ) |>
-#   tidyr::pivot_wider(
-#     names_from = Cluster,
-#     values_from = c(N, Media_Dif),
-#     names_glue = "{.value}_C{Cluster}"
-#   ) |>
-#   dplyr::mutate(
-#     Diferencia_Clusters =
-#       Media_Dif_C2 - Media_Dif_C1
-#   ) |>
-#   dplyr::arrange(
-#     dplyr::desc(abs(Diferencia_Clusters))
-#   )
-# 
-# tabla_asignatura_cluster_encuesta <- tabla_asignatura_cluster_encuesta |>
-#   dplyr::mutate(
-#     N_Total = N_C1 + N_C2,
-#     Prop_C1 = N_C1 / N_Total,
-#     Prop_C2 = N_C2 / N_Total,
-#     Diferencia_Clusters =
-#       Media_Dif_C2 - Media_Dif_C1
-#   )
-# 
-# tabla_asignatura_cluster_encuesta <- tabla_asignatura_cluster_encuesta |>
-#   select(
-#     Asignatura,
-#     N_Total,
-#     N_C1,
-#     N_C2,
-#     Prop_C1,
-#     Prop_C2,
-#     Media_Dif_C1,
-#     Media_Dif_C2,
-#     Diferencia_Clusters
-#   )
-# 
-# tabla_asignatura_cluster_encuesta_reducida <-
-#   tabla_asignatura_cluster_encuesta |>
-#   dplyr::filter(
-#     N_C1 >= 3,
-#     N_C2 >= 3
-#   ) |>
-#   dplyr::arrange(
-#     dplyr::desc(abs(Diferencia_Clusters))
-#   )
-# 
-# tabla_asignatura_cluster_encuesta_reducida
-# tabla_asignatura_cluster_encuesta
-# 
-# tabla_asignatura_cluster_encuesta <- asignatura_cluster_encuesta |>
-#   dplyr::select(
-#     Asignatura,
-#     Cluster,
-#     N,
-#     Media_Dif
-#   ) |>
-#   tidyr::pivot_wider(
-#     names_from = Cluster,
-#     values_from = c(N, Media_Dif),
-#     names_glue = "C{Cluster}_{.value}"
-#   ) |>
-#   dplyr::rename(
-#     C1_N = C1_N,
-#     C1_Media = C1_Media_Dif,
-#     C2_N = C2_N,
-#     C2_Media = C2_Media_Dif
-#   ) |>
-#   dplyr::arrange(
-#     dplyr::desc(pmax(C1_Media, C2_Media, na.rm = TRUE))
-#   )
-# 
-# tabla_asignatura_cluster_bitacora <- asignatura_cluster_encuesta |>
-#   dplyr::select(
-#     Asignatura,
-#     Cluster,
-#     N,
-#     Media_Dif
-#   ) |>
-#   tidyr::pivot_wider(
-#     names_from = Cluster,
-#     values_from = c(N, Media_Dif),
-#     names_glue = "C{Cluster}_{.value}"
-#   ) |>
-#   dplyr::rename(
-#     C1_N = C1_N,
-#     C1_Media = C1_Media_Dif,
-#     C2_N = C2_N,
-#     C2_Media = C2_Media_Dif
-#   ) |>
-#   dplyr::arrange(
-#     dplyr::desc(pmax(C1_Media, C2_Media, na.rm = TRUE))
-#   )
-# 
-# tabla_asignatura_cluster_encuesta
-# tabla_asignatura_cluster_bitacora
+#' #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' #' *Comprobación de las semanas*
+#' #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#' 
+#' Semana_Prueba_Spear <- cor.test(
+#'   datos_modelo_bitacora$Semanas_Registradas,
+#'   datos_modelo_bitacora$Dif_Bitacora,
+#'   method = "spearman",
+#'   exact = FALSE
+#' )
+#' 
+#' Semana_Resumen_MMS<-datos_modelo_bitacora |>
+#'   group_by(Semanas_Registradas) |>
+#'   summarise(
+#'     N = n(),
+#'     Media_Dif = mean(Dif_Bitacora, na.rm = TRUE),
+#'     Mediana_Dif = median(Dif_Bitacora, na.rm = TRUE),
+#'     SD_Dif = sd(Dif_Bitacora, na.rm = TRUE),
+#'     .groups = "drop"
+#'   )
+#' 
+#' ggsave(
+#'   "Variabilidad_Encuesta.png",
+#'   path = ruta_figuras,
+#'   plot = graf_dis_encuesta,
+#'   width = 8,
+#'   height = 3.5,
+#'   dpi = 300
+#' )
+#' 
+#' ggsave(
+#'   "Variabilidad_Bitacora.png",
+#'   path = ruta_figuras,
+#'   plot = graf_dis_bitacora,
+#'   width = 8,
+#'   height = 5,
+#'   dpi = 300
+#' )
+#' 
+#' ggsave(
+#'   "Gap_Bitacora.png",
+#'   path = ruta_figuras,
+#'   plot = graf_gap_bitacora,
+#'   width = 7,
+#'   height = 5,
+#'   dpi = 300
+#' )

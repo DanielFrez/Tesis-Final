@@ -1,0 +1,21 @@
+# Bases de datos privadas
+datos/*
+!datos/README.md
+
+# Archivos Excel
+*.xlsx
+*.xls
+
+# Archivos temporales de R
+.Rhistory
+.RData
+.RDataTmp*
+.Ruserdata
+.Rproj.user/
+
+# Objetos serializados
+*.rds
+*.rda
+
+# Resultados generados automáticamente
+resultados/
